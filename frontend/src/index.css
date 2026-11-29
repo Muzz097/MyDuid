@@ -581,3 +581,16 @@
 .wrapped-countdown-sheen {
   animation: wrapped-sheen 5s ease-in-out infinite;
 }
+
+@keyframes wrapped-wallet-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand-400) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand-400) 0%, transparent);
+  }
+}
+
+.wrapped-wallet-glow {
+  animation: wrapped-wallet-pulse 1.8s var(--ease-soft) 3;
+}

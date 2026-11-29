@@ -25,6 +25,7 @@ import {
   formatPersonaReason,
   formatShortDate,
 } from './copy'
+import { PersonaIllustration } from './PersonaIllustration'
 import type { WrappedDetail, WrappedSlide } from './types'
 
 type SlideProps = {
@@ -38,6 +39,17 @@ function stopTap(e: MouseEvent) {
   e.stopPropagation()
 }
 
+function SlideBgAccent({ text }: { text: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute -right-3 top-14 select-none text-[108px] font-black leading-none tracking-tighter text-ink/[0.04]"
+    >
+      {text}
+    </span>
+  )
+}
+
 function IntroSlide({ data }: { data: WrappedDetail }) {
   const txCount = useCountUp(data.transaction_count)
   const title = PERSONA_TITLES[data.persona.code]
@@ -45,33 +57,29 @@ function IntroSlide({ data }: { data: WrappedDetail }) {
   const monthLabel = formatMonthYear(data.month)
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-br from-brand-500/20 via-card to-accent/15 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-500/20 via-card to-accent/15 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="01" />
       <span className="sr-only">
         {`Ringkasan pembuka ${monthLabel}. Julukan: ${title}. ${reason} Total ${data.transaction_count} transaksi dicatat.`}
       </span>
 
-      <div className="space-y-2 wrapped-stagger-1">
-        <p className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/15 px-3 py-1 text-xs font-semibold text-brand-700 dark:text-brand-200">
-          <Sparkles className="size-3.5" aria-hidden="true" />
-          <span>MyDuid Wrapped</span>
-        </p>
-        <p className="text-lg font-semibold text-ink-soft">
-          {monthLabel}, ceritamu.
-        </p>
+      <div className="relative z-10 my-auto flex flex-col items-center space-y-5 py-2 text-center wrapped-stagger-1">
+        <PersonaIllustration code={data.persona.code} />
+        <div className="space-y-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-ink-soft">
+            Gaya keuanganmu
+          </p>
+          <h2 className="text-3xl font-extrabold leading-tight tracking-tight text-ink sm:text-4xl">
+            {title}
+          </h2>
+          <p className="mx-auto max-w-[32ch] text-sm leading-relaxed text-ink-soft sm:text-base">
+            {reason}
+          </p>
+        </div>
       </div>
 
-      <div className="space-y-4 wrapped-stagger-2">
-        <p className="text-xs font-semibold uppercase tracking-widest text-ink-soft">
-          Gaya keuanganmu bulan ini
-        </p>
-        <h2 className="text-4xl font-extrabold leading-tight tracking-tight text-ink">
-          {title}
-        </h2>
-        <p className="text-base leading-relaxed text-ink-soft">{reason}</p>
-      </div>
-
-      <div className="flex items-baseline gap-2 border-t border-line pt-4 wrapped-stagger-3">
-        <span className="text-3xl font-bold tabular-nums text-ink">
+      <div className="relative z-10 flex items-baseline justify-center gap-2 border-t border-line pt-4 wrapped-stagger-2">
+        <span className="text-2xl font-bold tabular-nums text-ink sm:text-3xl">
           {txCount}
         </span>
         <span className="text-sm text-ink-soft">transaksi dicatat</span>
@@ -97,7 +105,8 @@ function NumbersSlide({ data }: { data: WrappedDetail }) {
           : `Pengeluaran naik ${expChange}% dari bulan lalu`
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-b from-income-500/15 via-card to-expense-500/10 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between overflow-hidden bg-gradient-to-b from-income-500/15 via-card to-expense-500/10 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="Rp" />
       <span className="sr-only">
         {`Angka utama ${formatMonthYear(data.month)}: Pemasukan ${formatRupiah(summary.income)}, Pengeluaran ${formatRupiah(summary.expense)}, Selisih bersih ${formatRupiah(summary.net)}. ${compText}.`}
       </span>
@@ -173,21 +182,22 @@ function CategoriesSlide({
   const freq = data.most_frequent_category
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-tr from-brand-500/15 via-card to-muted p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between overflow-hidden bg-gradient-to-tr from-brand-500/15 via-card to-muted px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="%" />
       <span className="sr-only">
         {`Kategori pengeluaran utama: ${top.map((c) => `${c.name} ${formatRupiah(c.amount)} (${c.share_percent}%)`).join(', ')}.${freq ? ` Paling sering: ${freq.name} ${freq.count} kali.` : ''}`}
       </span>
 
-      <div className="space-y-1 wrapped-stagger-1">
+      <div className="space-y-1.5 pt-2 wrapped-stagger-1">
         <p className="text-xs font-semibold uppercase tracking-widest text-ink-soft">
           Prioritas Pengeluaran
         </p>
-        <h2 className="text-2xl font-bold tracking-tight text-ink">
+        <h2 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
           Ke mana uangmu pergi
         </h2>
       </div>
 
-      <div className="space-y-4 wrapped-stagger-2">
+      <div className="my-auto space-y-3.5 py-2 wrapped-stagger-2">
         {top.map((cat) => {
           const Icon = getIcon(cat.icon_key ?? 'default')
           const url = `/transaksi?from=${data.from}&to=${data.to}&type=expense&category_id=${cat.category_id}`
@@ -228,22 +238,24 @@ function CategoriesSlide({
       </div>
 
       {freq ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            stopTap(e)
-            onNavigate(
-              `/transaksi?from=${data.from}&to=${data.to}&type=expense&category_id=${freq.category_id}`,
-            )
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="relative z-20 flex min-h-11 w-full items-center justify-between rounded-[var(--radius-control)] border border-line bg-muted/80 px-4 py-2.5 text-left text-sm transition hover:border-brand-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus wrapped-stagger-3"
-        >
-          <span className="text-ink-soft">Paling sering dicatat</span>
-          <span className="font-semibold text-ink">
-            {freq.name} ({freq.count} kali)
-          </span>
-        </button>
+        <div className="wrapped-stagger-3">
+          <button
+            type="button"
+            onClick={(e) => {
+              stopTap(e)
+              onNavigate(
+                `/transaksi?from=${data.from}&to=${data.to}&type=expense&category_id=${freq.category_id}`,
+              )
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="relative z-20 flex min-h-11 w-full items-center justify-between rounded-[var(--radius-control)] border border-line bg-muted/80 px-4 py-2.5 text-left text-sm transition hover:border-brand-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <span className="text-ink-soft">Paling sering dicatat</span>
+            <span className="font-semibold text-ink">
+              {freq.name} ({freq.count} kali)
+            </span>
+          </button>
+        </div>
       ) : (
         <div />
       )}
@@ -272,7 +284,8 @@ function DaysSlide({
   }
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-bl from-expense-500/15 via-card to-brand-500/10 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between gap-4 overflow-hidden bg-gradient-to-bl from-expense-500/15 via-card to-brand-500/10 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="31" />
       <span className="sr-only">
         {`Hari berkesan ${formatMonthYear(data.month)}. ${data.biggest_day ? `Pengeluaran terbesar pada ${formatFullDate(data.biggest_day.date)} sebesar ${formatRupiah(data.biggest_day.amount)}.` : ''} ${data.frugal_day ? `Pengeluaran teringan pada ${formatFullDate(data.frugal_day.date)} sebesar ${formatRupiah(data.frugal_day.amount)}.` : ''}`}
       </span>
@@ -373,7 +386,8 @@ function RhythmSlide({ data }: { data: WrappedDetail }) {
     : null
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-br from-info-500/15 via-card to-brand-500/15 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between gap-4 overflow-hidden bg-gradient-to-br from-info-500/15 via-card to-brand-500/15 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="7H" />
       <span className="sr-only">
         {`Ritme pengeluaran mingguan. ${busiestName ? `Hari paling aktif adalah ${busiestName}.` : ''}`}
       </span>
@@ -438,7 +452,8 @@ function ChangesSlide({
   onNavigate: (to: string) => void
 }) {
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-tl from-accent/15 via-card to-brand-500/10 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between gap-4 overflow-hidden bg-gradient-to-tl from-accent/15 via-card to-brand-500/10 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="Δ" />
       <span className="sr-only">
         {`Perubahan kategori dibanding bulan lalu: ${data.changes.map((c) => `${c.name} ${c.direction === 'up' ? 'naik' : 'turun'} ${formatRupiah(Math.abs(c.delta))}`).join(', ')}.`}
       </span>
@@ -544,7 +559,8 @@ function HabitsSlide({ data }: { data: WrappedDetail }) {
   }
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-br from-income-500/15 via-card to-brand-500/10 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between gap-4 overflow-hidden bg-gradient-to-br from-income-500/15 via-card to-brand-500/10 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="+" />
       <span className="sr-only">
         {`Kebiasaan baik: ${items.map((i) => `${i.label} ${i.value}`).join(', ')}.`}
       </span>
@@ -594,7 +610,8 @@ function BiggestSlide({
   const amount = useCountUp(tx.amount)
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-b from-brand-500/20 via-card to-expense-500/15 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between gap-4 overflow-hidden bg-gradient-to-b from-brand-500/20 via-card to-expense-500/15 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="1X" />
       <span className="sr-only">
         {`Transaksi pengeluaran terbesar: ${formatRupiah(tx.amount)} pada ${formatFullDate(tx.date)}${tx.category_name ? ` di kategori ${tx.category_name}` : ''}.`}
       </span>
@@ -648,44 +665,73 @@ function ClosingSlide({
   const monthLabel = formatMonthYear(data.month)
   const reportUrl = `/laporan?tab=summary&from=${data.from}&to=${data.to}`
 
+  const stats: { label: string; value: string }[] = [
+    { label: 'Julukan', value: title },
+    { label: 'Transaksi', value: `${data.transaction_count} kali` },
+  ]
+
+  if (data.top_categories[0]) {
+    stats.push({ label: 'Kategori utama', value: data.top_categories[0].name })
+  }
+  if (data.most_frequent_category) {
+    stats.push({
+      label: 'Paling sering',
+      value: `${data.most_frequent_category.name} (${data.most_frequent_category.count}x)`,
+    })
+  }
+  if (data.no_spend_days > 0) {
+    stats.push({ label: 'Hari bebas belanja', value: `${data.no_spend_days} hari` })
+  }
+  if (data.busiest_weekday) {
+    stats.push({ label: 'Hari paling aktif', value: WEEKDAY_FULL[data.busiest_weekday] })
+  }
+  const expChange = data.summary?.previous?.expense_change_percent ?? null
+  if (expChange !== null && expChange !== 0) {
+    stats.push({
+      label: 'Perubahan keluar',
+      value: expChange < 0 ? `Turun ${Math.abs(expChange)}%` : `Naik ${expChange}%`,
+    })
+  }
+  if (data.budgets && data.budgets.total > 0) {
+    const kept = data.budgets.healthy + data.budgets.warning
+    stats.push({
+      label: 'Anggaran terjaga',
+      value: `${kept} dari ${data.budgets.total}`,
+    })
+  }
+
+  const visibleStats = stats.slice(0, 8)
+
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-br from-brand-500/20 via-card to-income-500/15 p-6 pt-16 text-ink">
+    <div className="relative flex min-h-full flex-col justify-between gap-4 overflow-hidden bg-gradient-to-br from-brand-500/20 via-card to-income-500/15 px-6 pt-24 pb-24 text-ink">
+      <SlideBgAccent text="END" />
       <span className="sr-only">
         {`Penutup Wrapped ${monthLabel}. Julukan: ${title}.`}
       </span>
 
-      <div className="space-y-1 wrapped-stagger-1">
+      <div className="relative z-10 space-y-1 wrapped-stagger-1">
         <p className="text-xs font-semibold uppercase tracking-widest text-ink-soft">
           Ringkasan {monthLabel}
         </p>
-        <h2 className="text-3xl font-extrabold tracking-tight text-ink">
+        <h2 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
           {title}
         </h2>
       </div>
 
-      <div className="space-y-2.5 rounded-[var(--radius-card)] border border-line bg-card/90 p-4 wrapped-stagger-2">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-ink-soft">Total transaksi</span>
-          <span className="font-semibold tabular-nums text-ink">
-            {data.transaction_count} kali
-          </span>
-        </div>
-        {data.summary && (
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-ink-soft">Pengeluaran</span>
-            <span className="font-semibold tabular-nums text-ink">
-              {formatRupiah(data.summary.expense)}
-            </span>
+      <div className="relative z-10 my-auto grid grid-cols-2 gap-2 py-3 wrapped-stagger-2">
+        {visibleStats.map((stat) => (
+          <div
+            key={stat.label}
+            className="rounded-[var(--radius-control)] border border-line bg-card/85 px-3 py-2.5"
+          >
+            <p className="truncate text-[11px] font-medium text-ink-soft">
+              {stat.label}
+            </p>
+            <p className="mt-0.5 truncate text-sm font-bold tabular-nums text-ink">
+              {stat.value}
+            </p>
           </div>
-        )}
-        {data.top_categories[0] && (
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-ink-soft">Kategori utama</span>
-            <span className="font-semibold text-ink">
-              {data.top_categories[0].name}
-            </span>
-          </div>
-        )}
+        ))}
       </div>
 
       <div className="relative z-20 space-y-2.5 wrapped-stagger-3">
