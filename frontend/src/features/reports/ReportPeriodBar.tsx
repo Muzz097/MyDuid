@@ -80,7 +80,7 @@ export function ReportPeriodBar({
   return (
     <section
       aria-label="Pemilih periode laporan"
-      className="sticky top-16 z-20 -mx-4 border-b border-line bg-page/90 px-4 py-3 backdrop-blur-md lg:mx-0 lg:rounded-[var(--radius-card)] lg:border lg:bg-card/95 lg:px-4"
+      className="relative z-auto -mx-4 border-b border-line bg-page/90 px-4 py-3 backdrop-blur-md lg:sticky lg:top-16 lg:z-20 lg:mx-0 lg:rounded-[var(--radius-card)] lg:border lg:bg-card/95 lg:px-4"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {/* Month stepper + active range */}
