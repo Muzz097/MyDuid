@@ -11,6 +11,7 @@ import type {
   SmartInputMode,
   SmartInputStage,
   SmartInputState,
+  VoiceTranscriptionResult,
 } from '@/features/smart-input/types'
 
 type SmartInputContextValue = {
@@ -19,6 +20,7 @@ type SmartInputContextValue = {
   closeSmartInput: () => void
   setMode: (mode: SmartInputMode) => void
   setStage: (stage: SmartInputStage) => void
+  setTranscript: (transcript: VoiceTranscriptionResult | null) => void
   setDraft: (draft: SmartInputDraft | null) => void
   setErrorMessage: (message: string | null) => void
   resetSmartInput: () => void
@@ -28,6 +30,7 @@ const initialState: SmartInputState = {
   open: false,
   mode: 'receipt',
   stage: 'idle',
+  transcript: null,
   draft: null,
   errorMessage: null,
 }
@@ -42,6 +45,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       open: true,
       mode,
       stage: 'idle',
+      transcript: null,
       draft: null,
       errorMessage: null,
     })
@@ -52,6 +56,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       ...prev,
       open: false,
       stage: 'idle',
+      transcript: null,
       errorMessage: null,
     }))
   }, [])
@@ -61,6 +66,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       ...prev,
       mode,
       stage: 'idle',
+      transcript: null,
       errorMessage: null,
     }))
   }, [])
@@ -71,6 +77,16 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       stage,
     }))
   }, [])
+
+  const setTranscript = useCallback(
+    (transcript: VoiceTranscriptionResult | null) => {
+      setState((prev) => ({
+        ...prev,
+        transcript,
+      }))
+    },
+    [],
+  )
 
   const setDraft = useCallback((draft: SmartInputDraft | null) => {
     setState((prev) => ({
@@ -101,6 +117,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       closeSmartInput,
       setMode,
       setStage,
+      setTranscript,
       setDraft,
       setErrorMessage,
       resetSmartInput,
@@ -111,6 +128,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       closeSmartInput,
       setMode,
       setStage,
+      setTranscript,
       setDraft,
       setErrorMessage,
       resetSmartInput,

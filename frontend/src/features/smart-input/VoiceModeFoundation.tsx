@@ -1,19 +1,42 @@
-import { CheckCircle2, Info, MessageSquareQuote, Mic } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Loader2,
+  MessageSquareQuote,
+  Mic,
+  RotateCcw,
+  Square,
+  X,
+} from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
-import type { SmartInputStage } from '@/features/smart-input/types'
+import { useSmartInput } from '@/features/smart-input/SmartInputContext'
+import type {
+  SmartInputStage,
+  VoiceProcessingStep,
+} from '@/features/smart-input/types'
+import {
+  useVoiceRecorder,
+  type VoiceRecorderResult,
+} from '@/features/smart-input/useVoiceRecorder'
+import { transcribeVoiceAudio } from '@/features/smart-input/voiceApi'
+import { ApiError } from '@/lib/api'
+import { cn } from '@/lib/cn'
 
 type VoiceModeFoundationProps = {
-  stage: SmartInputStage
+  isActive: boolean
   onFallbackManual: () => void
+  onCancelPanel: () => void
 }
 
 const STAGE_LABEL: Record<SmartInputStage, string> = {
   idle: 'Siap merekam',
   permission_needed: 'Izin mikrofon diperlukan',
-  capturing: 'Merekam suara',
+  capturing: 'Merekam',
   processing: 'Memproses transkrip',
-  draft_ready: 'Draft siap diperiksa',
+  draft_ready: 'Transkrip siap',
   needs_review: 'Perlu diperiksa',
   possible_duplicate: 'Periksa kemungkinan duplikat',
   save_pending: 'Menyimpan transaksi',
@@ -22,75 +45,570 @@ const STAGE_LABEL: Record<SmartInputStage, string> = {
   cancelled: 'Dibatalkan',
 }
 
+const PROCESSING_STEPS: Array<{ id: VoiceProcessingStep; label: string }> = [
+  { id: 'uploading', label: 'Mengunggah audio' },
+  { id: 'understanding', label: 'Memahami ucapan' },
+  { id: 'preparing', label: 'Menyiapkan transkrip' },
+]
+
+function formatDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
 export function VoiceModeFoundation({
-  stage,
+  isActive,
   onFallbackManual,
+  onCancelPanel,
 }: VoiceModeFoundationProps) {
+  const { state, setStage, setTranscript, setErrorMessage } = useSmartInput()
+  const {
+    isRecording,
+    durationSeconds,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+  } = useVoiceRecorder(isActive)
+
+  const [processingStep, setProcessingStep] =
+    useState<VoiceProcessingStep>('uploading')
+  const [hasRetryableAudio, setHasRetryableAudio] = useState(false)
+
+  const pendingAudioRef = useRef<VoiceRecorderResult | null>(null)
+  const abortControllerRef = useRef<AbortController | null>(null)
+  const stepTimerRef = useRef<number | null>(null)
+
+  const clearStepTimer = useCallback(() => {
+    if (stepTimerRef.current !== null) {
+      window.clearTimeout(stepTimerRef.current)
+      stepTimerRef.current = null
+    }
+  }, [])
+
+  const abortInFlightTranscription = useCallback(() => {
+    clearStepTimer()
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
+  }, [clearStepTimer])
+
+  const clearTransientAudio = useCallback(() => {
+    pendingAudioRef.current = null
+    setHasRetryableAudio(false)
+  }, [])
+
+  // Cleanup on panel close, mode switch, or unmount
+  useEffect(() => {
+    if (!isActive) {
+      abortInFlightTranscription()
+      clearTransientAudio()
+    }
+  }, [isActive, abortInFlightTranscription, clearTransientAudio])
+
+  useEffect(() => {
+    return () => {
+      abortInFlightTranscription()
+      pendingAudioRef.current = null
+    }
+  }, [abortInFlightTranscription])
+
+  const runTranscription = useCallback(
+    async (recording: VoiceRecorderResult) => {
+      abortInFlightTranscription()
+      const controller = new AbortController()
+      abortControllerRef.current = controller
+
+      pendingAudioRef.current = recording
+      setHasRetryableAudio(true)
+      setErrorMessage(null)
+      setTranscript(null)
+      setProcessingStep('uploading')
+      setStage('processing')
+
+      stepTimerRef.current = window.setTimeout(() => {
+        setProcessingStep('understanding')
+      }, 450)
+
+      try {
+        const result = await transcribeVoiceAudio(
+          recording.blob,
+          recording.mimeType,
+          controller.signal,
+        )
+
+        if (controller.signal.aborted) return
+        clearStepTimer()
+        setProcessingStep('preparing')
+
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+        if (!reducedMotion) {
+          await new Promise((resolve) => window.setTimeout(resolve, 220))
+        }
+
+        if (controller.signal.aborted) return
+
+        // Release audio from memory once transcription succeeds
+        clearTransientAudio()
+        setTranscript(result)
+        setStage('draft_ready')
+      } catch (err) {
+        if (controller.signal.aborted) return
+        clearStepTimer()
+
+        const message =
+          err instanceof ApiError
+            ? err.errors?.audio?.[0] ?? err.message
+            : 'Gagal mengirim atau mentranskripsi audio. Periksa koneksi Anda dan coba lagi.'
+
+        setErrorMessage(message)
+        setStage('error')
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null
+        }
+      }
+    },
+    [
+      abortInFlightTranscription,
+      clearStepTimer,
+      clearTransientAudio,
+      setErrorMessage,
+      setStage,
+      setTranscript,
+    ],
+  )
+
+  async function handleStartRecording() {
+    clearTransientAudio()
+    setErrorMessage(null)
+    setTranscript(null)
+
+    const error = await startRecording()
+    if (error) {
+      setErrorMessage(error.message)
+      setStage(error.kind === 'permission_denied' ? 'permission_needed' : 'error')
+      return
+    }
+    setStage('capturing')
+  }
+
+  async function handleFinishRecording() {
+    const result = await stopRecording()
+    if (!result) {
+      setErrorMessage(
+        'Rekaman suara kosong atau gagal disimpan. Silakan coba rekam ulang.',
+      )
+      setStage('error')
+      return
+    }
+    await runTranscription(result)
+  }
+
+  function handleCancelRecording() {
+    cancelRecording()
+    abortInFlightTranscription()
+    clearTransientAudio()
+    setErrorMessage(null)
+    setTranscript(null)
+    setStage('idle')
+  }
+
+  function handleRetryUpload() {
+    if (!pendingAudioRef.current) return
+    void runTranscription(pendingAudioRef.current)
+  }
+
+  function handleRecordAgain() {
+    abortInFlightTranscription()
+    clearTransientAudio()
+    setErrorMessage(null)
+    setTranscript(null)
+    setStage('idle')
+  }
+
+  function handleFullCancel() {
+    handleCancelRecording()
+    onCancelPanel()
+  }
+
+  const stage = state.stage
+  const isCapturing = stage === 'capturing' || isRecording
+  const isProcessing = stage === 'processing'
+  const isTranscriptReady = stage === 'draft_ready' && state.transcript !== null
+  const isErrorOrPermission =
+    stage === 'error' || stage === 'permission_needed'
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <Badge variant="neutral" dot>
+        <Badge
+          variant={
+            isCapturing
+              ? 'brand'
+              : isTranscriptReady
+                ? 'income'
+                : stage === 'permission_needed'
+                  ? 'warn'
+                  : stage === 'error'
+                    ? 'danger'
+                    : 'neutral'
+          }
+          dot
+        >
           {STAGE_LABEL[stage]}
         </Badge>
-        <span className="text-xs font-medium text-ink-soft">
-          Tahap: Fondasi UI
-        </span>
+        {isCapturing && (
+          <span
+            className="font-mono text-sm font-semibold tabular-nums text-ink"
+            aria-live="polite"
+          >
+            {formatDuration(durationSeconds)}
+          </span>
+        )}
       </div>
 
-      {/* Voice Capture Placeholder */}
-      <div className="rounded-[var(--radius-card)] border border-dashed border-line bg-muted/40 p-5 text-center">
-        <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-full bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-300">
-          <Mic size={24} strokeWidth={1.75} aria-hidden />
-        </div>
-        <h3 className="text-sm font-semibold text-ink">
-          Rekam Transaksi dengan Suara
-        </h3>
-        <p className="mt-1 text-xs leading-relaxed text-ink-soft">
-          Sebutkan jenis transaksi, nominal, dan dompet yang digunakan. Mikrofon tidak aktif sebelum Anda memulai.
-        </p>
+      {/* 1. Idle State */}
+      {!isCapturing && !isProcessing && !isTranscriptReady && !isErrorOrPermission && (
+        <>
+          <div className="rounded-[var(--radius-card)] border border-line bg-muted/40 p-5 text-center">
+            <div className="mx-auto mb-3 flex size-16 items-center justify-center rounded-full bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-300">
+              <Mic size={28} strokeWidth={1.75} aria-hidden />
+            </div>
+            <h3 className="text-sm font-semibold text-ink">
+              Rekam Transaksi dengan Suara
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-ink-soft">
+              Sebutkan jenis transaksi, nominal, dan dompet yang digunakan. Mikrofon hanya aktif setelah Anda menekan Mulai Rekam.
+            </p>
 
-        <div className="mt-4">
+            <div className="mt-4">
+              <Button
+                variant="primary"
+                size="lg"
+                fullWidth
+                onClick={() => void handleStartRecording()}
+                leftIcon={<Mic size={18} strokeWidth={2} aria-hidden />}
+              >
+                Mulai Rekam
+              </Button>
+            </div>
+          </div>
+
+          <div className="rounded-[var(--radius-card)] border border-line bg-card p-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-soft">
+              <MessageSquareQuote size={14} strokeWidth={1.75} aria-hidden />
+              <span>Contoh Format Ucapan</span>
+            </div>
+            <p className="mt-2 rounded-[var(--radius-control)] bg-muted/60 px-3 py-2 text-xs italic text-ink">
+              “Beli kopi Rp25.000 di Kopi Kenangan, pakai Jago.”
+            </p>
+            <p className="mt-2 flex items-start gap-2 text-xs text-ink-soft">
+              <CheckCircle2
+                size={14}
+                strokeWidth={1.75}
+                className="mt-0.5 shrink-0 text-brand-600 dark:text-brand-400"
+                aria-hidden
+              />
+              <span>
+                Transkrip i-AI akan ditampilkan terlebih dahulu agar Anda dapat memeriksanya.
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 pt-1">
+            <Button
+              variant="outline"
+              size="md"
+              fullWidth
+              onClick={onFallbackManual}
+            >
+              Catat Manual Sekarang
+            </Button>
+          </div>
+        </>
+      )}
+
+      {/* 2. Recording State */}
+      {isCapturing && (
+        <div
+          className="rounded-[var(--radius-card)] border border-brand-300/70 bg-brand-500/5 p-5 text-center"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="relative mx-auto mb-4 flex size-20 items-center justify-center">
+            <span
+              aria-hidden
+              className="absolute inset-0 rounded-full bg-brand-500/20 motion-safe:animate-ping motion-reduce:hidden"
+            />
+            <span
+              aria-hidden
+              className="absolute inset-1.5 rounded-full border-2 border-brand-400/50 motion-safe:animate-pulse motion-reduce:animate-none"
+            />
+            <div className="relative flex size-14 items-center justify-center rounded-full bg-brand-500 text-white shadow-sm">
+              <Mic size={24} strokeWidth={2} aria-hidden />
+            </div>
+          </div>
+
+          <p className="text-sm font-bold text-ink">Merekam suara...</p>
+          <p className="mt-1 font-mono text-lg font-bold tabular-nums text-brand-600 dark:text-brand-400">
+            {formatDuration(durationSeconds)}
+          </p>
+          <p className="mt-1 text-xs text-ink-soft">
+            Bicaralah dengan jelas, lalu tekan Selesai saat Anda siap.
+          </p>
+
+          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              onClick={() => void handleFinishRecording()}
+              leftIcon={<Square size={15} strokeWidth={2} aria-hidden />}
+            >
+              Selesai
+            </Button>
+            <Button
+              variant="outline"
+              size="md"
+              fullWidth
+              onClick={handleCancelRecording}
+              leftIcon={<X size={16} strokeWidth={2} aria-hidden />}
+            >
+              Batal
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Processing State */}
+      {isProcessing && (
+        <div
+          className="rounded-[var(--radius-card)] border border-line bg-card p-5"
+          role="status"
+          aria-live="polite"
+        >
+          <p className="text-sm font-semibold text-ink">
+            i-AI sedang memproses rekaman Anda
+          </p>
+          <p className="mt-1 text-xs text-ink-soft">
+            Audio dikirim sementara untuk transkripsi dan tidak disimpan permanen.
+          </p>
+
+          <ol className="mt-4 space-y-2.5">
+            {PROCESSING_STEPS.map((step, index) => {
+              const currentIndex = PROCESSING_STEPS.findIndex(
+                (s) => s.id === processingStep,
+              )
+              const isDone = index < currentIndex
+              const isCurrent = index === currentIndex
+
+              return (
+                <li
+                  key={step.id}
+                  className={cn(
+                    'flex items-center gap-3 rounded-[var(--radius-control)] border px-3 py-2.5 text-xs font-medium',
+                    isCurrent
+                      ? 'border-brand-300 bg-brand-500/5 text-ink'
+                      : isDone
+                        ? 'border-line bg-muted/40 text-ink'
+                        : 'border-line/60 bg-card text-ink-soft',
+                  )}
+                >
+                  {isDone ? (
+                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-income-500/15 text-income-600 dark:text-income-400">
+                      <Check size={13} strokeWidth={2.5} aria-hidden />
+                    </span>
+                  ) : isCurrent ? (
+                    <span className="inline-flex size-5 shrink-0 items-center justify-center text-brand-600 dark:text-brand-400">
+                      <Loader2
+                        size={16}
+                        strokeWidth={2}
+                        className="motion-safe:animate-spin motion-reduce:animate-none"
+                        aria-hidden
+                      />
+                    </span>
+                  ) : (
+                    <span
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-line text-[10px] text-ink-soft"
+                      aria-hidden
+                    >
+                      {index + 1}
+                    </span>
+                  )}
+                  <span>{step.label}</span>
+                </li>
+              )
+            })}
+          </ol>
+
+          <div className="mt-4">
+            <Button
+              variant="outline"
+              size="md"
+              fullWidth
+              onClick={handleCancelRecording}
+            >
+              Batalkan
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Transcript Result State */}
+      {isTranscriptReady && state.transcript && (
+        <div className="space-y-4">
+          <div className="rounded-[var(--radius-card)] border border-line bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-ink-soft">
+                Hasil Transkrip i-AI
+              </h3>
+              <div className="flex items-center gap-2 text-[11px] text-ink-soft">
+                {state.transcript.language && (
+                  <span className="rounded-full bg-muted px-2 py-0.5 uppercase">
+                    {state.transcript.language}
+                  </span>
+                )}
+                {state.transcript.durationSeconds !== null && (
+                  <span className="tabular-nums">
+                    {Math.round(state.transcript.durationSeconds)} dtk
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-[var(--radius-control)] border border-line bg-muted/40 p-3.5">
+              {state.transcript.transcript ? (
+                <p className="text-sm leading-relaxed text-ink">
+                  {state.transcript.transcript}
+                </p>
+              ) : (
+                <p className="text-xs italic text-ink-soft">
+                  Tidak ada ucapan yang terdeteksi pada rekaman ini.
+                </p>
+              )}
+            </div>
+
+            <p className="mt-2.5 text-xs text-ink-soft">
+              Ini adalah hasil pengenalan suara, bukan transaksi tersimpan. Penyusunan draft otomatis akan hadir pada tahap berikutnya.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              onClick={handleRecordAgain}
+              leftIcon={<RotateCcw size={16} strokeWidth={1.85} aria-hidden />}
+            >
+              Rekam Ulang
+            </Button>
+            <Button
+              variant="outline"
+              size="md"
+              fullWidth
+              onClick={handleFullCancel}
+            >
+              Batalkan
+            </Button>
+          </div>
+
           <Button
-            variant="outline"
+            variant="ghost"
             size="md"
             fullWidth
-            disabled
-            leftIcon={<Mic size={16} strokeWidth={1.75} aria-hidden />}
-            aria-describedby="voice-input-status"
+            onClick={onFallbackManual}
           >
-            Mulai Rekam
+            Catat Manual Sekarang
           </Button>
         </div>
+      )}
 
-        <p
-          id="voice-input-status"
-          className="mt-3 inline-flex items-center justify-center gap-1.5 text-xs text-ink-soft"
-        >
-          <Info size={13} strokeWidth={1.75} aria-hidden />
-          <span>Pengenalan suara otomatis akan hadir pada tahap berikutnya.</span>
-        </p>
-      </div>
+      {/* 5. Permission Needed / Error State */}
+      {isErrorOrPermission && (
+        <div className="space-y-4">
+          <div
+            role="alert"
+            className={cn(
+              'rounded-[var(--radius-card)] border p-4',
+              stage === 'permission_needed'
+                ? 'border-warn-500/40 bg-warn-100/50 dark:bg-warn-500/10'
+                : 'border-danger-500/40 bg-danger-100/50 dark:bg-danger-500/10',
+            )}
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle
+                size={18}
+                strokeWidth={2}
+                className={cn(
+                  'mt-0.5 shrink-0',
+                  stage === 'permission_needed'
+                    ? 'text-warn-700 dark:text-warn-500'
+                    : 'text-danger-700 dark:text-danger-500',
+                )}
+                aria-hidden
+              />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-semibold text-ink">
+                  {stage === 'permission_needed'
+                    ? 'Akses Mikrofon Dibutuhkan'
+                    : 'Perekaman atau Transkripsi Gagal'}
+                </p>
+                <p className="text-xs leading-relaxed text-ink-soft">
+                  {state.errorMessage ??
+                    'Terjadi kendala saat memproses suara Anda.'}
+                </p>
+              </div>
+            </div>
+          </div>
 
-      {/* Example Utterance */}
-      <div className="rounded-[var(--radius-card)] border border-line bg-card p-4">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-soft">
-          <MessageSquareQuote size={14} strokeWidth={1.75} aria-hidden />
-          <span>Contoh Format Ucapan</span>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {hasRetryableAudio ? (
+              <Button
+                variant="primary"
+                size="md"
+                fullWidth
+                onClick={handleRetryUpload}
+                leftIcon={<RotateCcw size={16} strokeWidth={1.85} aria-hidden />}
+              >
+                Coba Lagi
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="md"
+                fullWidth
+                onClick={() => void handleStartRecording()}
+                leftIcon={<Mic size={16} strokeWidth={1.85} aria-hidden />}
+              >
+                Coba Rekam Lagi
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="md"
+              fullWidth
+              onClick={hasRetryableAudio ? handleRecordAgain : handleFullCancel}
+            >
+              {hasRetryableAudio ? 'Rekam Ulang' : 'Batalkan'}
+            </Button>
+          </div>
+
+          <Button
+            variant="ghost"
+            size="md"
+            fullWidth
+            onClick={onFallbackManual}
+          >
+            Catat Manual Sekarang
+          </Button>
         </div>
-        <p className="mt-2 rounded-[var(--radius-control)] bg-muted/60 px-3 py-2 text-xs italic text-ink">
-          “Beli kopi Rp25.000 di Kopi Kenangan, pakai Jago.”
-        </p>
-        <p className="mt-2 flex items-start gap-2 text-xs text-ink-soft">
-          <CheckCircle2 size={14} strokeWidth={1.75} className="mt-0.5 shrink-0 text-brand-600 dark:text-brand-400" aria-hidden />
-          <span>Transkrip dan draft akan selalu ditampilkan untuk Anda periksa sebelum disimpan.</span>
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-2 pt-1">
-        <Button variant="primary" size="md" fullWidth onClick={onFallbackManual}>
-          Catat Manual Sekarang
-        </Button>
-      </div>
+      )}
     </div>
   )
 }

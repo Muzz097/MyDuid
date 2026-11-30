@@ -126,8 +126,9 @@ export function SmartInputPanel() {
             aria-labelledby="smart-input-tab-voice"
           >
             <VoiceModeFoundation
-              stage={state.stage}
+              isActive={state.open && state.mode === 'voice'}
               onFallbackManual={handleFallbackManual}
+              onCancelPanel={closeSmartInput}
             />
           </div>
         )}

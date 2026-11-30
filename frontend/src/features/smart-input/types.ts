@@ -19,6 +19,15 @@ export type SmartInputStage =
   | 'error'
   | 'cancelled'
 
+export type VoiceProcessingStep = 'uploading' | 'understanding' | 'preparing'
+
+export type VoiceTranscriptionResult = {
+  transcript: string
+  language: string | null
+  durationSeconds: number | null
+  model: string | null
+}
+
 export type SmartInputValueSource =
   | 'receipt'
   | 'voice'
@@ -47,6 +56,7 @@ export type SmartInputState = {
   open: boolean
   mode: SmartInputMode
   stage: SmartInputStage
+  transcript: VoiceTranscriptionResult | null
   draft: SmartInputDraft | null
   errorMessage: string | null
 }

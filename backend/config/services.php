@@ -14,6 +14,17 @@ return [
     |
     */
 
+    'openai' => [
+        'api_key' => env('OPENAI_API_KEY'),
+        'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+        'transcription' => [
+            'model' => env('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'),
+            'language' => env('OPENAI_TRANSCRIPTION_LANGUAGE', 'id'),
+            'timeout' => (int) env('OPENAI_TRANSCRIPTION_TIMEOUT', 60),
+            'connect_timeout' => (int) env('OPENAI_TRANSCRIPTION_CONNECT_TIMEOUT', 10),
+        ],
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],
