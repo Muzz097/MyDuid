@@ -27,5 +27,8 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('voice-transcription', fn (Request $request) => Limit::perMinute(5)
             ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
+        RateLimiter::for('voice-parse', fn (Request $request) => Limit::perMinute(5)
+            ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
     }
 }

@@ -1,0 +1,376 @@
+<?php
+
+use App\Models\Transaction;
+use App\Models\User;
+use App\Services\IndonesianRupiahParser;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
+
+uses(RefreshDatabase::class);
+
+function voiceParseAiResponse(array $overrides = []): array
+{
+    return array_replace([
+        'transaction_type' => 'expense',
+        'transaction_type_source' => 'explicit',
+        'transaction_type_confidence' => 0.96,
+        'merchant' => 'Kopi Kenangan',
+        'merchant_source' => 'explicit',
+        'merchant_confidence' => 0.9,
+        'transaction_date' => null,
+        'transaction_date_source' => 'missing',
+        'transaction_date_confidence' => 0,
+        'category_id' => null,
+        'category_confidence' => 0,
+        'wallet_id' => null,
+        'wallet_confidence' => 0,
+        'wallet_suggestion_id' => null,
+        'wallet_suggestion_confidence' => 0,
+    ], $overrides);
+}
+
+function fakeVoiceParseProvider(array $output): void
+{
+    Http::fake([
+        '*chat/completions' => Http::response([
+            'choices' => [
+                ['message' => ['content' => json_encode($output, JSON_THROW_ON_ERROR)]],
+            ],
+        ]),
+    ]);
+}
+
+function voiceParseCategory(User $user, string $name = 'Makan', string $type = 'expense')
+{
+    return $user->categories()->create([
+        'name' => $name,
+        'type' => $type,
+        'icon_key' => 'default',
+    ]);
+}
+
+function voiceParseWallet(User $user, string $name = 'BCA')
+{
+    return $user->wallets()->create([
+        'name' => $name,
+        'type' => 'bank',
+        'opening_balance' => 0,
+        'icon_type' => 'preset',
+        'icon_key' => 'bank',
+    ]);
+}
+
+beforeEach(function () {
+    Http::preventStrayRequests();
+    config([
+        'services.openai.api_key' => 'test-openai-key',
+        'services.openai.base_url' => 'https://api.openai.com/v1',
+        'services.openai.voice_parsing.model' => 'gpt-4o-mini',
+        'services.openai.voice_parsing.timeout' => 30,
+        'services.openai.voice_parsing.connect_timeout' => 10,
+    ]);
+    $this->withHeaders([
+        'Accept' => 'application/json',
+        'Origin' => 'http://localhost:5173',
+    ]);
+});
+
+it('mewajibkan autentikasi dan tidak menghubungi provider untuk pengguna anonim', function () {
+    $this->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ])->assertUnauthorized();
+
+    Http::assertNothingSent();
+});
+
+it('memvalidasi transkrip wajib dan batas panjangnya', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('transcript');
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => str_repeat('a', 2001),
+    ])->assertUnprocessable()->assertJsonValidationErrors('transcript');
+
+    Http::assertNothingSent();
+});
+
+it('menyusun draft pengeluaran dan mengubah nominal Bahasa Indonesia menjadi Rupiah integer', function () {
+    $user = User::factory()->create();
+    $category = voiceParseCategory($user);
+    $wallet = voiceParseWallet($user);
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'category_id' => $category->id,
+        'category_confidence' => 0.91,
+        'wallet_id' => $wallet->id,
+        'wallet_confidence' => 0.97,
+    ]));
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi Kenangan dua puluh lima ribu pakai BCA hari ini',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.model', 'gpt-4o-mini')
+        ->assertJsonPath('data.draft.transaction_type', 'expense')
+        ->assertJsonPath('data.draft.amount', 25000)
+        ->assertJsonPath('data.draft.merchant', 'Kopi Kenangan')
+        ->assertJsonPath('data.draft.category_id', $category->id)
+        ->assertJsonPath('data.draft.category_name', 'Makan')
+        ->assertJsonPath('data.draft.wallet_id', $wallet->id)
+        ->assertJsonPath('data.draft.wallet_name', 'BCA')
+        ->assertJsonPath('data.draft.field_status.amount.source', 'explicit')
+        ->assertJsonPath('data.draft.field_status.category_id.source', 'inferred')
+        ->assertJsonPath('data.draft.field_status.wallet_id.source', 'explicit')
+        ->assertJsonPath('data.draft.missing_fields', [])
+        ->assertJsonPath('data.draft.clarification_question', null);
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('menyusun draft pemasukan dan membaca nominal digit dengan pemisah ribuan', function () {
+    $user = User::factory()->create();
+    $category = voiceParseCategory($user, 'Gaji', 'income');
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_type' => 'income',
+        'category_id' => $category->id,
+        'category_confidence' => 0.95,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Saya menerima gaji Rp 5.000.000 hari ini',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.transaction_type', 'income')
+        ->assertJsonPath('data.draft.amount', 5000000)
+        ->assertJsonPath('data.draft.transaction_date', Carbon::now('Asia/Jakarta')->toDateString());
+});
+
+it('menghitung tanggal kemarin menurut timezone Asia Jakarta', function () {
+    $this->travelTo(Carbon::parse('2026-11-29 17:30:00', 'UTC'));
+    $user = User::factory()->create();
+    fakeVoiceParseProvider(voiceParseAiResponse());
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Kemarin beli makan dua puluh ribu',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.transaction_date', '2026-11-29')
+        ->assertJsonPath('data.draft.field_status.transaction_date.source', 'explicit');
+});
+
+it('menggunakan tanggal absolut yang disebut dan divalidasi model', function () {
+    $user = User::factory()->create();
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_date' => '2026-11-28',
+        'transaction_date_source' => 'explicit',
+        'transaction_date_confidence' => 0.95,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli makan tanggal 28 November',
+    ])->assertOk()->assertJsonPath('data.draft.transaction_date', '2026-11-28');
+});
+
+it('tidak menerima tanggal hasil tebakan ketika transkrip hanya menyebut bulan', function () {
+    $user = User::factory()->create();
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_date' => '2026-11-28',
+        'transaction_date_source' => 'inferred',
+        'transaction_date_confidence' => 0.99,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli makan bulan November',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.transaction_date', null)
+        ->assertJsonPath('data.draft.field_status.transaction_date.source', 'missing');
+});
+
+it('tidak memilih dompet tanpa penyebutan eksplisit dan tetap dapat memberi saran', function () {
+    $user = User::factory()->create();
+    $wallet = voiceParseWallet($user);
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'wallet_id' => $wallet->id,
+        'wallet_confidence' => 0.99,
+        'wallet_suggestion_id' => $wallet->id,
+        'wallet_suggestion_confidence' => 0.82,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.wallet_id', null)
+        ->assertJsonPath('data.draft.wallet_name', null)
+        ->assertJsonPath('data.draft.wallet_suggestion.id', $wallet->id)
+        ->assertJsonPath('data.draft.field_status.wallet_id.source', 'missing')
+        ->assertJsonPath('data.draft.missing_fields', fn ($fields) => in_array('wallet_id', $fields, true))
+        ->assertJsonPath('data.draft.clarification_question', 'Mohon lengkapi tanggal transaksinya, kategori yang sesuai, dompet yang digunakan.');
+});
+
+it('mengembalikan draft parsial dan pertanyaan saat nominal tidak jelas atau informasi kurang', function () {
+    $user = User::factory()->create();
+    fakeVoiceParseProvider(voiceParseAiResponse());
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi sekitar dua puluh ribu atau tiga puluh ribu',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.amount', null)
+        ->assertJsonPath('data.draft.field_status.amount.source', 'missing')
+        ->assertJsonPath('data.draft.clarification_question', fn ($question) => is_string($question) && str_contains($question, 'nominalnya'));
+
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'merchant' => null,
+        'merchant_source' => 'missing',
+        'merchant_confidence' => 0,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Transaksi',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.amount', null)
+        ->assertJsonPath('data.draft.missing_fields', fn ($fields) => in_array('amount', $fields, true))
+        ->assertJsonPath('data.draft.clarification_question', fn ($question) => is_string($question) && str_contains($question, 'nominalnya'));
+
+    $this->assertSame(
+        null,
+        app(IndonesianRupiahParser::class)->parse('Bayar kopi Rp 25,5'),
+    );
+    $this->assertSame(
+        25000,
+        app(IndonesianRupiahParser::class)->parse('Beli 2 kopi seharga dua puluh lima ribu'),
+    );
+});
+
+it('menolak respons provider yang bukan JSON dengan error aman', function () {
+    Http::fake([
+        '*chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'bukan json']]],
+        ]),
+    ]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ])->assertStatus(502)
+        ->assertJsonPath('message', 'Respons layanan AI tidak valid. Silakan coba lagi.');
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan error aman saat provider gagal', function () {
+    Http::fake([
+        '*chat/completions' => Http::response([
+            'error' => ['message' => 'private provider detail'],
+        ], 500),
+    ]);
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ]);
+
+    $response->assertStatus(502)
+        ->assertJsonPath('message', 'Layanan AI gagal memproses transkrip. Silakan coba lagi.');
+    expect($response->json('message'))->not->toContain('private provider detail')
+        ->and(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan 504 ketika provider AI timeout', function () {
+    Http::fake([
+        '*chat/completions' => Http::failedConnection(
+            'cURL error 28: Operation timed out after 30001 milliseconds',
+        ),
+    ]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ])->assertStatus(504)
+        ->assertJsonPath('message', 'Layanan pemrosesan transkrip tidak merespons tepat waktu. Silakan coba lagi.');
+});
+
+it('membatasi permintaan parse menjadi lima per menit per pengguna', function () {
+    $user = User::factory()->create();
+    RateLimiter::clear(md5('voice-parse'.$user->id));
+    fakeVoiceParseProvider(voiceParseAiResponse());
+
+    for ($index = 0; $index < 5; $index++) {
+        $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+            'transcript' => 'Beli kopi dua puluh ribu',
+        ])->assertOk();
+    }
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ])->assertStatus(429);
+});
+
+it('mengisolasi kategori dan dompet antarpengguna dan memvalidasi id dari AI', function () {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $ownCategory = voiceParseCategory($user, 'Makan');
+    $ownWallet = voiceParseWallet($user, 'Tunai');
+    $foreignCategory = voiceParseCategory($other);
+    $foreignWallet = voiceParseWallet($other);
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'category_id' => $foreignCategory->id,
+        'category_confidence' => 0.99,
+        'wallet_id' => $foreignWallet->id,
+        'wallet_confidence' => 0.99,
+    ]));
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi BCA dua puluh ribu',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.draft.category_id', null)
+        ->assertJsonPath('data.draft.category_name', null)
+        ->assertJsonPath('data.draft.wallet_id', null)
+        ->assertJsonPath('data.draft.wallet_name', null);
+    Http::assertSent(function (ClientRequest $request) use ($ownCategory, $ownWallet, $foreignCategory, $foreignWallet) {
+        $payload = $request->data();
+        $input = json_decode($payload['messages'][1]['content'], true);
+
+        return $request->hasHeader('Authorization', 'Bearer test-openai-key')
+            && ($payload['response_format']['type'] ?? null) === 'json_schema'
+            && array_column($input['categories'], 'id') === [$ownCategory->id]
+            && array_column($input['wallets'], 'id') === [$ownWallet->id]
+            && ! in_array($foreignCategory->id, array_column($input['categories'], 'id'), true)
+            && ! in_array($foreignWallet->id, array_column($input['wallets'], 'id'), true);
+    });
+});
+
+it('tidak mempercayai id kategori bertipe salah dan tidak pernah menyimpan transaksi', function () {
+    $user = User::factory()->create();
+    $expenseCategory = voiceParseCategory($user);
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_type' => 'income',
+        'category_id' => $expenseCategory->id,
+        'category_confidence' => 0.99,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Menerima uang dua puluh ribu',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.category_id', null)
+        ->assertJsonPath('data.draft.category_name', null);
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan 503 tanpa memanggil provider jika API key tidak tersedia', function () {
+    config(['services.openai.api_key' => null]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ])->assertStatus(503)
+        ->assertJsonPath('message', 'Layanan pemrosesan transkrip belum dikonfigurasi. Hubungi administrator.');
+
+    Http::assertNothingSent();
+});

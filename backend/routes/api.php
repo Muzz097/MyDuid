@@ -9,6 +9,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\TransferController;
+use App\Http\Controllers\VoiceTransactionParseController;
 use App\Http\Controllers\VoiceTranscriptionController;
 use App\Http\Controllers\WalletCardImageController;
 use App\Http\Controllers\WalletController;
@@ -55,4 +56,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/reports/wrapped', [WrappedController::class, 'show']);
     Route::post('/smart-input/voice/transcribe', [VoiceTranscriptionController::class, 'store'])
         ->middleware('throttle:voice-transcription');
+    Route::post('/smart-input/voice/parse', [VoiceTransactionParseController::class, 'store'])
+        ->middleware('throttle:voice-parse');
 });

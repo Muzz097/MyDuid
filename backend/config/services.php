@@ -23,6 +23,11 @@ return [
             'timeout' => (int) env('OPENAI_TRANSCRIPTION_TIMEOUT', 60),
             'connect_timeout' => (int) env('OPENAI_TRANSCRIPTION_CONNECT_TIMEOUT', 10),
         ],
+        'voice_parsing' => [
+            'model' => env('OPENAI_VOICE_PARSING_MODEL', 'gpt-4o-mini'),
+            'timeout' => (int) env('OPENAI_VOICE_PARSING_TIMEOUT', 30),
+            'connect_timeout' => (int) env('OPENAI_VOICE_PARSING_CONNECT_TIMEOUT', 10),
+        ],
     ],
 
     'postmark' => [
