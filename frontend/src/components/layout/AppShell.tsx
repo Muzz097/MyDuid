@@ -22,6 +22,8 @@ import {
 } from '@/features/transactions/AddTransactionContext'
 import { WalletDetailPanel } from '@/features/wallets/WalletDetailPanel'
 import { WalletDetailProvider } from '@/features/wallets/WalletDetailContext'
+import { SmartInputPanel } from '@/features/smart-input/SmartInputPanel'
+import { SmartInputProvider } from '@/features/smart-input/SmartInputContext'
 import { TransferSheet } from '@/features/wallets/TransferSheet'
 import { QuickActionSheet } from '@/features/transactions/QuickActionSheet'
 import { useAuth } from '@/lib/auth'
@@ -417,10 +419,13 @@ function AppShellInner() {
 export function AppShell() {
   return (
     <AddTransactionProvider>
-      <WalletDetailProvider>
-        <WalletDetailPanel />
-        <AppShellInner />
-      </WalletDetailProvider>
+      <SmartInputProvider>
+        <WalletDetailProvider>
+          <WalletDetailPanel />
+          <SmartInputPanel />
+          <AppShellInner />
+        </WalletDetailProvider>
+      </SmartInputProvider>
     </AddTransactionProvider>
   )
 }

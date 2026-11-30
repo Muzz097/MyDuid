@@ -22,6 +22,7 @@ import { useStore } from '@/lib/store'
 import type { DashboardData } from '@/types'
 import { DashboardGreetingHeader } from '@/features/dashboard/DashboardGreetingHeader'
 import { TotalAssetCard } from '@/features/dashboard/TotalAssetCard'
+import { SmartInputCard } from '@/features/smart-input/SmartInputCard'
 import { MonthlySummaryCards } from '@/features/dashboard/MonthlySummaryCards'
 import { CashFlowChart } from '@/features/dashboard/CashFlowChart'
 import { CategoryComposition } from '@/features/dashboard/CategoryComposition'
@@ -122,6 +123,11 @@ export function DashboardPage() {
             walletCount={wallets.length}
           />
         )}
+      </SectionMotion>
+
+      {/* 2b. Smart Input Card */}
+      <SectionMotion as="section" aria-label="Input Pintar" delay={25}>
+        <SmartInputCard />
       </SectionMotion>
 
       {/* 3. Dompet Section */}
