@@ -11,8 +11,10 @@ export type SmartInputStage =
   | 'permission_needed'
   | 'capturing'
   | 'processing'
+  | 'parsing'
   | 'draft_ready'
   | 'needs_review'
+  | 'confirming'
   | 'possible_duplicate'
   | 'save_pending'
   | 'save_success'
@@ -28,28 +30,88 @@ export type VoiceTranscriptionResult = {
   model: string | null
 }
 
+export type VoiceBackendSource = 'explicit' | 'inferred' | 'missing'
+
+export type VoiceFieldStatus = {
+  source: VoiceBackendSource
+  confidence: number
+}
+
+export type VoiceParsedFieldKey =
+  | 'transaction_type'
+  | 'merchant'
+  | 'transaction_date'
+  | 'amount'
+  | 'category_id'
+  | 'wallet_id'
+
+export type VoiceParseDraftResponse = {
+  transaction_type: TransactionType | null
+  merchant: string | null
+  transaction_date: string | null
+  amount: number | null
+  category_id: number | null
+  category_name: string | null
+  wallet_id: number | null
+  wallet_name: string | null
+  wallet_suggestion: {
+    id: number
+    name: string
+    confidence: number
+    source: 'inferred'
+  } | null
+  field_status: Record<VoiceParsedFieldKey, VoiceFieldStatus>
+  missing_fields: Array<
+    | 'transaction_type'
+    | 'amount'
+    | 'transaction_date'
+    | 'category_id'
+    | 'wallet_id'
+  >
+  clarification_question: string | null
+}
+
+export type VoiceParseResult = {
+  draft: VoiceParseDraftResponse
+  model: string
+}
+
 export type SmartInputValueSource =
   | 'receipt'
   | 'voice'
   | 'ai_suggestion'
   | 'user'
+  | 'missing'
 
 export type SmartInputDraft = {
-  type: TransactionType
-  amount: number | null
-  date: string | null
+  type: TransactionType | null
+  amount: number
+  date: string
   notes: string
   categoryId: number | null
   walletId: number | null
-  sources?: Partial<
-    Record<
-      'type' | 'amount' | 'date' | 'notes' | 'categoryId' | 'walletId',
-      SmartInputValueSource
-    >
-  >
-  needsReviewFields?: Array<
-    'type' | 'amount' | 'date' | 'notes' | 'categoryId' | 'walletId'
-  >
+  sources: {
+    type: SmartInputValueSource
+    amount: SmartInputValueSource
+    date: SmartInputValueSource
+    notes: SmartInputValueSource
+    categoryId: SmartInputValueSource
+    walletId: SmartInputValueSource
+  }
+  confidence: {
+    type: number
+    amount: number
+    date: number
+    notes: number
+    categoryId: number
+    walletId: number
+  }
+  walletSuggestion: {
+    id: number
+    name: string
+    confidence: number
+  } | null
+  clarificationQuestion: string | null
 }
 
 export type SmartInputState = {

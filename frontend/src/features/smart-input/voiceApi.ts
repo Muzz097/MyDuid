@@ -1,5 +1,9 @@
 import { api } from '@/lib/api'
-import type { VoiceTranscriptionResult } from '@/features/smart-input/types'
+import type {
+  VoiceParseDraftResponse,
+  VoiceParseResult,
+  VoiceTranscriptionResult,
+} from '@/features/smart-input/types'
 
 type VoiceTranscribeApiResponse = {
   message: string
@@ -8,6 +12,14 @@ type VoiceTranscribeApiResponse = {
     language: string | null
     duration_seconds: number | null
     model: string | null
+  }
+}
+
+type VoiceParseApiResponse = {
+  message: string
+  data: {
+    draft: VoiceParseDraftResponse
+    model: string
   }
 }
 
@@ -49,6 +61,25 @@ export async function transcribeVoiceAudio(
     transcript: response.data.transcript,
     language: response.data.language,
     durationSeconds: response.data.duration_seconds,
+    model: response.data.model,
+  }
+}
+
+export async function parseVoiceTranscript(
+  transcript: string,
+  signal?: AbortSignal,
+): Promise<VoiceParseResult> {
+  const response = await api<VoiceParseApiResponse>(
+    '/smart-input/voice/parse',
+    {
+      method: 'POST',
+      body: JSON.stringify({ transcript }),
+      signal,
+    },
+  )
+
+  return {
+    draft: response.data.draft,
     model: response.data.model,
   }
 }

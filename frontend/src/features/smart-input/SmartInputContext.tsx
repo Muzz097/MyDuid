@@ -57,6 +57,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       open: false,
       stage: 'idle',
       transcript: null,
+      draft: null,
       errorMessage: null,
     }))
   }, [])
@@ -67,6 +68,7 @@ export function SmartInputProvider({ children }: { children: ReactNode }) {
       mode,
       stage: 'idle',
       transcript: null,
+      draft: null,
       errorMessage: null,
     }))
   }, [])
