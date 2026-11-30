@@ -1133,3 +1133,194 @@ The experience should combine:
 - The trustworthiness required by an application that handles personal financial data.
 
 **MyDuid — Your Money, Understood.**
+
+---
+
+# 22. Smart Input — Design Specification for Receipt, Voice, and Split Transactions
+
+Bagian ini melengkapi Section 13.7 dan 13.8. Ini adalah arahan desain dan prototipe, bukan pernyataan bahwa fitur telah diimplementasikan. Semua metode input menghasilkan draft untuk sistem transaksi yang sama. Tidak ada transaksi yang tersimpan sebelum pengguna mengonfirmasi dan backend menyatakan penyimpanan berhasil.
+
+## 22.1 Design Goals
+
+Smart Input harus:
+- Mengurangi waktu untuk mencatat transaksi tanpa mengurangi ketelitian.
+- Terasa sebagai bagian alami MyDuid, bukan aplikasi atau chatbot terpisah.
+- Membuat asal setiap nilai mudah dipahami: diketik/disebut pengguna, dibaca dari struk, atau disarankan AI.
+- Mengutamakan pemeriksaan nilai, tanggal, kategori, dompet, dan rincian sebelum menyimpan.
+- Memberi kontrol penuh kepada pengguna untuk mengedit, mengulang, membatalkan, atau menyimpan draft.
+- Menampilkan hasil yang tidak pasti sebagai hal yang perlu diperiksa, bukan sebagai fakta terverifikasi.
+
+## 22.2 Visual and Theme Rules
+
+- Rupiah Merah tetap menjadi tema default. Jangan mengganti tema default, logo, atau identitas visual MyDuid dalam konsep ini.
+- Smart Input harus menggunakan semantic design tokens yang sedang aktif, bukan menetapkan palet merah, hijau, atau warna tema secara langsung.
+- Ketika pengguna memilih Emerald, MyDuid Garden, Midnight Rose, atau tema lain, tombol, panel, indikator fokus, sheet, dan dialog Smart Input harus mengikuti tema tersebut secara otomatis.
+- Warna merek menunjukkan tindakan atau identitas, bukan jenis arus uang. Gunakan token Income dan Expense hanya untuk konteks pemasukan dan pengeluaran sesuai Section 3.5–3.6.
+- Gunakan warna Warning untuk bidang yang perlu diperiksa dan Danger untuk error kritis; sertakan label atau ikon, jangan mengandalkan warna saja.
+- Hindari ilustrasi AI generik, neon, gradasi dekoratif yang berlebihan, atau gaya sci-fi. Ciri khas dapat datang dari komposisi, tipografi, ikon, dan microinteraction MyDuid yang sudah ditetapkan.
+- Semua ilustrasi dan nominal contoh harus diberi konteks sebagai data demo, bukan data transaksi pengguna yang sebenarnya.
+
+## 22.3 Dashboard Entry Point
+
+Tempatkan kartu/area aksi **Input Pintar** pada beranda sesuai prioritas layout dashboard yang sudah ada: di bawah ringkasan total aset/saldo dan sebelum ringkasan dompet apabila susunan halaman yang ada mendukungnya. Ini adalah shortcut, bukan pengganti tombol Catat utama di navigasi.
+
+Konten yang disarankan:
+- Judul: **Input Pintar**.
+- Deskripsi singkat: **Catat transaksi lewat struk atau suara. Periksa dulu sebelum disimpan.**
+- Dua aksi yang setara dan jelas: **Pindai struk** dan **Catat dengan suara**.
+- Ikon kamera/receipt dan mikrofon dari icon library yang sudah dipakai proyek; bukan emoji.
+
+Responsif:
+- Mobile: kartu satu kolom dengan dua tombol berukuran sentuh memadai; tidak boleh menutupi bottom navigation atau tombol Catat.
+- Tablet: kartu dapat memakai dua aksi berdampingan bila ruang mencukupi.
+- Desktop: kartu ringkas dan proporsional terhadap grid dashboard; jangan memaksa kartu hero besar atau menurunkan prioritas saldo.
+- Pastikan ada label teks, bukan ikon saja. Hormati preferensi reduced motion.
+
+Jika fitur belum aktif di produk, jangan menggambarkan tombol sebagai fungsional. Untuk mockup, tandai sebagai konsep/prototipe bila konteks presentasi dapat membuatnya tampak sudah tersedia.
+
+## 22.4 Entry and Panel Behavior
+
+Smart Input punya dua mode yang dapat dipilih: **Struk** dan **Suara**. Pengguna boleh berpindah mode sebelum memulai. Hindari dialog bertumpuk.
+
+- Mobile: gunakan action sheet/bottom sheet untuk pemilihan mode dan review; saat kamera aktif atau konten membutuhkan ruang, gunakan tampilan penuh yang tetap menyediakan kontrol tutup/kembali yang jelas.
+- Desktop: gunakan side panel kanan yang konsisten dengan pola detail dompet/transaksi MyDuid. Lebar panel harus cukup untuk form, preview dan tombol aksi tanpa memampatkan konten penting.
+- Panel memiliki judul dan konteks yang spesifik, misalnya **Pindai struk** atau **Catat dengan suara**, serta indikator tahap yang ringkas.
+- Tutup/batal harus jelas. Bila pengguna sudah mengisi atau merekam sesuatu, konfirmasi kehilangan draft hanya jika memang ada perubahan yang akan dibuang.
+- Fokus keyboard masuk ke panel saat dibuka dan kembali ke pemicu saat ditutup. Escape menutup sesuai perilaku dialog/sheet yang konsisten.
+
+## 22.5 Receipt Scanner — Screens and States
+
+### A. Ready to scan
+
+Tampilkan area kamera/unggah dengan petunjuk ringkas: **Pastikan nama toko, tanggal, dan total terlihat jelas.** Sediakan aksi **Ambil foto**, **Unggah gambar**, dan **Kembali**. Jangan menjanjikan semua item struk akan selalu terbaca.
+
+Tampilkan panduan komposisi yang sederhana dan non-intrusif. Untuk mockup kamera, sediakan contoh kondisi tepi foto terpotong atau buram beserta cara memperbaikinya. Jangan meminta akses kamera sebelum pengguna memilih aksi kamera.
+
+### B. Image selected and processing
+
+Tampilkan thumbnail/pratinjau gambar terpilih, opsi **Ganti foto**, lalu tahapan proses dalam bahasa sederhana, misalnya:
+1. Membaca teks struk.
+2. Menyusun draft transaksi.
+3. Memeriksa kemungkinan transaksi serupa.
+
+Indikator harus menjelaskan bahwa sistem sedang bekerja, bukan mengindikasikan akurasi. Hindari persentase progres yang tidak benar-benar diketahui. Sediakan batal atau kembali sesuai kemampuan proses.
+
+### C. Draft review
+
+Tampilkan label yang konsisten:
+- **Dari struk** untuk nilai yang diekstrak, seperti merchant, tanggal, dan total.
+- **Saran** untuk kategori/dompet yang dipilih oleh sistem.
+- **Perlu diperiksa** untuk nilai kosong, ambigu, atau kurang meyakinkan.
+
+Draft minimum menampilkan:
+- Jenis transaksi.
+- Merchant/deskripsi.
+- Tanggal.
+- Nominal total Rupiah.
+- Kategori.
+- Dompet.
+- Thumbnail struk yang dapat diperbesar atau dibuka untuk dibandingkan.
+
+Nominal harus paling mudah ditemukan dan diedit. Gunakan input uang proyek dan format Rupiah yang konsisten; desain tidak menentukan kalkulasi nominal. Kategori dan dompet harus berupa pilihan dari data akun, tidak menampilkan opsi yang seolah sudah tersedia bila datanya belum ada.
+
+Bidang yang dapat dikoreksi harus terlihat sebagai form, bukan teks statis. Jangan mengunci pengguna ke hasil OCR. Sediakan aksi **Edit**, **Coba lagi**, dan **Batalkan** sesuai state.
+
+### D. Duplicate warning
+
+Jika ada potensi duplikat, tampilkan peringatan non-blocking dengan tanggal, merchant, dan nominal pembanding yang memang tersedia. Gunakan bahasa netral seperti **Mungkin mirip dengan transaksi yang sudah ada**. Jangan menyatakan pasti duplikat tanpa verifikasi. Berikan pilihan untuk meninjau transaksi pembanding, tetap lanjut, atau membatalkan.
+
+### E. Save confirmation and result
+
+Sebelum simpan, ringkas merchant, tanggal, nominal, kategori, dan dompet. Aksi utama **Simpan transaksi** harus dibedakan dari aksi sekunder **Kembali mengedit** dan **Batalkan**.
+
+Saat menyimpan, tampilkan loading pada tombol dan cegah pengiriman berulang. Hanya tampilkan **Transaksi berhasil disimpan** setelah respons backend sukses. Bila gagal, pertahankan draft dan tampilkan error yang dapat ditindaklanjuti.
+
+## 22.6 Voice Transaction — Screens and States
+
+### A. Ready to record
+
+Tampilkan tombol mikrofon besar dengan target sentuh minimal 44px, petunjuk singkat, serta contoh ucapan yang mudah diubah. Contoh: **“Beli kopi Rp25.000 di Kopi Kenangan, pakai Jago.”**
+
+Jelaskan izin mikrofon secara kontekstual. Jangan merekam sebelum pengguna memulai secara eksplisit.
+
+### B. Recording
+
+Tampilkan status tekstual **Merekam**, durasi jika tersedia, animasi/gelombang suara sebagai feedback tambahan, dan kontrol **Selesai** serta **Batal**. Beri indikator perekaman yang dapat dipahami tanpa melihat warna atau animasi. Hormati reduced motion dan pertimbangkan kondisi pengguna yang tidak dapat memakai mikrofon.
+
+### C. Transcription and draft
+
+Tampilkan transkrip yang dikenali agar pengguna dapat membandingkan ucapan dengan hasil terstruktur. Tandai transkrip sebagai hasil pengenalan suara, bukan rekaman literal yang dijamin sempurna.
+
+Draft menampilkan jenis transaksi, deskripsi/merchant, nominal, tanggal bila disebut/tersedia, kategori, dan dompet. Nilai yang berasal dari ucapan dibedakan dari saran sistem. Semua bidang penting dapat diedit.
+
+Jika informasi wajib tidak tersedia, tampilkan pertanyaan yang spesifik, misalnya **Transaksi ini menggunakan dompet yang mana?** Jangan menebak dompet secara diam-diam dan jangan mengaktifkan simpan untuk draft yang belum memenuhi informasi wajib menurut alur produk.
+
+Sediakan aksi **Rekam ulang**, **Edit draft**, dan **Simpan transaksi** sesuai status draft.
+
+## 22.7 Split Transaction — Optional Progressive Disclosure
+
+Split adalah rincian opsional untuk satu transaksi yang berisi lebih dari satu kategori. Jangan otomatis mengubah seluruh hasil scan/ucapan menjadi rincian item yang dianggap pasti.
+
+- Pada draft biasa, tampilkan tindakan sekunder **Bagi ke beberapa kategori** atau bagian yang dapat dibuka **Rincian kategori**.
+- Pengguna dapat menambah/menghapus baris, mengedit deskripsi, kategori, dan nominal tiap baris.
+- Tampilkan jumlah total transaksi, jumlah yang sudah dialokasikan, dan sisa/belum teralokasi dengan label yang jelas.
+- Jika jumlah rincian tidak cocok dengan total transaksi, jelaskan selisihnya dan tandai bagian yang perlu diperbaiki. Jangan menyatakan siap simpan sebagai transaksi split yang seimbang sebelum aturan backend terpenuhi.
+- Jangan melakukan aritmetika uang dengan floating point di UI. Desain boleh menunjukkan status penjumlahan, tetapi hasil otoritatif dan validasi harus mengikuti backend.
+- Jangan mengasumsikan pembacaan item atau alokasi kategori dari struk adalah akurat. Setiap rincian hasil AI/OCR harus bisa dikoreksi.
+- Untuk mobile, gunakan daftar baris ringkas dengan nominal rata kanan dan kontrol edit yang mudah dijangkau. Untuk desktop, gunakan layout kolom yang rapi, bukan tabel sempit.
+
+## 22.8 Smart Input State Matrix
+
+Untuk setiap mode, rancang dan tunjukkan state yang relevan:
+
+| State | Tampilan dan tindakan yang diharapkan |
+|---|---|
+| Idle | Petunjuk awal dan aksi mulai yang jelas. |
+| Permission needed | Jelaskan alasan izin kamera/mikrofon dan sediakan alternatif yang masuk akal. |
+| Capturing/recording | Status teks, kontrol berhenti/batal, feedback aksesibel. |
+| Processing | Tahap yang sedang berlangsung; tidak menjanjikan estimasi atau akurasi palsu. |
+| Draft ready | Bidang terstruktur, label sumber nilai, dan edit yang mudah. |
+| Needs review | Fokus pada nilai yang kosong/ambigu dengan pesan spesifik. |
+| Possible duplicate | Peringatan netral dan pilihan untuk memeriksa atau melanjutkan. |
+| Save pending | Tombol loading, cegah submit berulang, pertahankan isi draft. |
+| Save success | Konfirmasi hanya setelah backend sukses. |
+| Recoverable error | Jelaskan masalah, pertahankan input, tawarkan coba lagi atau input manual. |
+| Cancelled | Kembali ke konteks awal tanpa menyimpan transaksi. |
+
+Jangan menampilkan satu state visual yang sama untuk proses kamera, OCR, transkripsi, dan penyimpanan; status harus menyebut langkah aktual.
+
+## 22.9 Accessibility and Privacy for Smart Input
+
+- Label setiap input dan kontrol secara semantik; status proses diumumkan dengan pola aksesibel yang sesuai.
+- Gunakan focus ring yang terlihat dan urutan fokus yang logis.
+- Jangan memakai warna sebagai satu-satunya penanda sumber data, confidence, error, atau sukses.
+- Sediakan alternatif unggah/manual jika kamera atau mikrofon tidak tersedia atau ditolak.
+- Tampilkan izin secara kontekstual dan hindari kesan bahwa kamera/mikrofon selalu aktif.
+- Perlakukan foto struk, audio, transkrip, nominal, merchant, kategori, dan dompet sebagai data sensitif. Jangan menampilkan detail finansial di notifikasi atau ilustrasi tanpa konteks.
+- Mockup menggunakan data fiktif yang jelas. Jangan menampilkan informasi pribadi nyata.
+
+## 22.10 Stitch Prototype Brief
+
+Gunakan instruksi berikut saat memvisualisasikan konsep dengan Google Stitch. Stitch harus menggunakan dokumen ini dan `design.md` asli sebagai satu brief; bila mockup menampilkan fungsi yang belum dibangun, perlakukan sebagai prototipe.
+
+> Buat prototipe UI responsif MyDuid berdasarkan seluruh design system yang diberikan. Pertahankan identitas dan theme switcher MyDuid: Rupiah Merah adalah tema default, sementara MyDuid Garden, Emerald, dan Midnight Rose tetap tema alternatif. Jangan mengganti default theme atau menetapkan warna komponen Smart Input secara hardcoded; rancangkan komponen yang mengikuti design tokens tema aktif. Gunakan Bahasa Indonesia, Plus Jakarta Sans yang sudah ditentukan, ikon outline lucide-style, radius/spacing dan prinsip aksesibilitas MyDuid. Jangan gunakan emoji, neon, atau visual AI generik.
+>
+> Visualisasikan set layar/state yang saling terhubung: (1) beranda dengan shortcut Input Pintar di bawah total aset/saldo dan sebelum kartu dompet sesuai layout, berisi aksi Pindai struk dan Catat dengan suara; (2) action sheet mobile dan panel samping desktop untuk memilih mode; (3) keadaan kamera/unggah struk; (4) proses pembacaan dengan tahapan yang jelas; (5) draft hasil dengan merchant, tanggal, total, kategori dan dompet yang dapat diedit, thumbnail struk, label Dari struk/Saran/Perlu diperiksa, dan indikasi kemungkinan duplikat; (6) voice recording dengan status teks, kontrol selesai/batal, transkrip, dan draft transaksi; (7) pertanyaan saat dompet wajib belum diketahui; (8) rincian split kategori yang bisa dibuka, bisa diedit, dan menunjukkan kecocokan jumlah dengan total; (9) konfirmasi sebelum simpan; (10) loading, sukses setelah konfirmasi server, error yang mempertahankan draft, dan empty/permission states.
+>
+> Desktop memakai side panel kanan yang konsisten dengan detail dompet/transaksi; mobile memakai bottom sheet dan kamera layar penuh bila diperlukan. Tampilkan data contoh fiktif yang ditandai sebagai contoh. Jangan menganggap hasil OCR/AI pasti benar, jangan mengisi informasi yang hilang secara diam-diam, dan jangan menggambarkan transaksi sebagai tersimpan sebelum konfirmasi pengguna. Buat prototipe terlihat hangat, profesional, cerdas, mudah digunakan, tidak menghakimi, dan konsisten dengan MyDuid. Gunakan microinteraction halus dan hormati reduced motion. Pastikan tombol, form, label, fokus, kontras, touch target, dan state error/loading/success dapat dipahami.
+
+## 22.11 Prototype Review Checklist
+
+Sebelum menyetujui hasil visual Stitch, periksa:
+- [ ] Rupiah Merah tetap default dan tema alternatif tidak dihapus atau dicampur menjadi satu palet.
+- [ ] Komponen mengikuti token tema, termasuk mode gelap dan light/dark appearance yang relevan.
+- [ ] Shortcut beranda tidak menutupi prioritas saldo, kartu dompet, navigasi, atau tombol Catat.
+- [ ] Mobile dan desktop punya komposisi yang memang sesuai perangkat, bukan sekadar mengecilkan layout desktop.
+- [ ] Hasil scan dan suara jelas merupakan draft; asal nilai dan saran dibedakan.
+- [ ] Field penting dapat dikoreksi, nilai yang perlu dicek terlihat, dan split dapat divalidasi.
+- [ ] Pengguna dapat kembali, batal, mencoba lagi, atau melanjutkan secara manual.
+- [ ] Konfirmasi simpan jelas dan keberhasilan tidak ditampilkan sebelum server mengonfirmasi.
+- [ ] Tidak ada data finansial nyata, klaim akurasi AI, atau fitur yang tampak aktif padahal masih konsep.
+- [ ] Fokus, keyboard, label, kontras, reduced motion, loading, error, dan empty states dipertimbangkan.
+
+---
