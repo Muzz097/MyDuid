@@ -54,7 +54,7 @@ it('mengembalikan arus kas harian penuh dengan hari tanpa transaksi bernilai nol
         ->and($daily->firstWhere('date', '2026-11-05'))->toMatchArray(['income' => 0, 'expense' => 25000])
         ->and($daily->firstWhere('date', '2026-11-06'))->toMatchArray(['income' => 0, 'expense' => 15000])
         ->and($daily->firstWhere('date', '2026-11-07'))->toMatchArray(['income' => 0, 'expense' => 0])
-        ->and($daily->last())->toMatchArray(['date' => '2026-11-30', 'income' => 0, 'expense' => 0])
+          ->and($daily->last())->toMatchArray(['date' => '2026-11-30', 'income' => 0, 'expense' => 0])
         ->and($daily->sum('income'))->toBe(500000)
         ->and($daily->sum('expense'))->toBe(40000);
 });
@@ -196,11 +196,14 @@ it('menyertakan metadata visual dan has_card_image pada daftar dompet dashboard'
         'icon_key' => 'bank',
         'card_image_path' => 'wallet-cards/1/test.webp',
     ]);
-    $u->wallets()->create([
-        'name' => 'Dompet Polos',
-        'type' => 'cash',
-        'opening_balance' => 50000,
-    ]);
+    
+   $u->wallets()->create([
+    'name' => 'Dompet Polos',
+    'type' => 'cash',
+    'opening_balance' => 50000,
+    'icon_type' => 'preset',
+    'icon_key' => 'cash',
+]);
 
     $wallets = collect($this->actingAs($u)->getJson('/api/dashboard?month=2026-11')->assertOk()->json('data.wallets'));
 

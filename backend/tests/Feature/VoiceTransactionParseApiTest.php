@@ -35,9 +35,9 @@ function voiceParseAiResponse(array $overrides = []): array
 function fakeVoiceParseProvider(array $output): void
 {
     Http::fake([
-        '*chat/completions' => Http::response([
-            'choices' => [
-                ['message' => ['content' => json_encode($output, JSON_THROW_ON_ERROR)]],
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+            'candidates' => [
+                ['content' => ['parts' => [['text' => json_encode($output, JSON_THROW_ON_ERROR)]]]],
             ],
         ]),
     ]);
@@ -66,11 +66,10 @@ function voiceParseWallet(User $user, string $name = 'BCA')
 beforeEach(function () {
     Http::preventStrayRequests();
     config([
-        'services.openai.api_key' => 'test-openai-key',
-        'services.openai.base_url' => 'https://api.openai.com/v1',
-        'services.openai.voice_parsing.model' => 'gpt-4o-mini',
-        'services.openai.voice_parsing.timeout' => 30,
-        'services.openai.voice_parsing.connect_timeout' => 10,
+        'services.gemini.api_key' => 'test-gemini-key',
+        'services.gemini.voice_parsing.model' => 'gemini-3.1-flash-lite',
+        'services.gemini.voice_parsing.timeout' => 30,
+        'services.gemini.voice_parsing.connect_timeout' => 10,
     ]);
     $this->withHeaders([
         'Accept' => 'application/json',
@@ -116,7 +115,7 @@ it('menyusun draft pengeluaran dan mengubah nominal Bahasa Indonesia menjadi Rup
     ]);
 
     $response->assertOk()
-        ->assertJsonPath('data.model', 'gpt-4o-mini')
+        ->assertJsonPath('data.model', 'gemini-3.1-flash-lite')
         ->assertJsonPath('data.draft.transaction_type', 'expense')
         ->assertJsonPath('data.draft.amount', 25000)
         ->assertJsonPath('data.draft.merchant', 'Kopi Kenangan')
@@ -162,6 +161,20 @@ it('menghitung tanggal kemarin menurut timezone Asia Jakarta', function () {
         ->assertJsonPath('data.draft.field_status.transaction_date.source', 'explicit');
 });
 
+it('mengisi tanggal hari ini sebagai inferred dengan confidence 0.7 bila tanggal tidak disebut', function () {
+    $user = User::factory()->create();
+    fakeVoiceParseProvider(voiceParseAiResponse());
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.draft.transaction_date', Carbon::now('Asia/Jakarta')->toDateString())
+        ->assertJsonPath('data.draft.field_status.transaction_date.source', 'inferred')
+        ->assertJsonPath('data.draft.field_status.transaction_date.confidence', 0.7);
+});
+
 it('menggunakan tanggal absolut yang disebut dan divalidasi model', function () {
     $user = User::factory()->create();
     fakeVoiceParseProvider(voiceParseAiResponse([
@@ -190,6 +203,36 @@ it('tidak menerima tanggal hasil tebakan ketika transkrip hanya menyebut bulan',
         ->assertJsonPath('data.draft.field_status.transaction_date.source', 'missing');
 });
 
+it('membiarkan wallet_id kosong dan menyertakan saran bila nama dompet parsial ambigu', function () {
+    $user = User::factory()->create();
+    $firstWallet = voiceParseWallet($user, 'BCA');
+    voiceParseWallet($user, 'BCA Digital');
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'wallet_id' => $firstWallet->id,
+        'wallet_confidence' => 0.9,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu pakai BCA',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.wallet_id', null)
+        ->assertJsonPath('data.draft.wallet_suggestion.id', $firstWallet->id)
+        ->assertJsonPath('data.draft.field_status.wallet_id.source', 'missing');
+});
+
+it('memilih dompet yang cocok secara parsial hanya bila cocokannya unik', function () {
+    $user = User::factory()->create();
+    $wallet = voiceParseWallet($user, 'Jago Syariah');
+    fakeVoiceParseProvider(voiceParseAiResponse());
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu pakai Jago',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.wallet_id', $wallet->id)
+        ->assertJsonPath('data.draft.wallet_name', 'Jago Syariah')
+        ->assertJsonPath('data.draft.field_status.wallet_id.source', 'explicit');
+});
+
 it('tidak memilih dompet tanpa penyebutan eksplisit dan tetap dapat memberi saran', function () {
     $user = User::factory()->create();
     $wallet = voiceParseWallet($user);
@@ -208,7 +251,7 @@ it('tidak memilih dompet tanpa penyebutan eksplisit dan tetap dapat memberi sara
         ->assertJsonPath('data.draft.wallet_suggestion.id', $wallet->id)
         ->assertJsonPath('data.draft.field_status.wallet_id.source', 'missing')
         ->assertJsonPath('data.draft.missing_fields', fn ($fields) => in_array('wallet_id', $fields, true))
-        ->assertJsonPath('data.draft.clarification_question', 'Mohon lengkapi tanggal transaksinya, kategori yang sesuai, dompet yang digunakan.');
+        ->assertJsonPath('data.draft.clarification_question', 'Mohon lengkapi kategori yang sesuai, dompet yang digunakan.');
 });
 
 it('mengembalikan draft parsial dan pertanyaan saat nominal tidak jelas atau informasi kurang', function () {
@@ -243,12 +286,18 @@ it('mengembalikan draft parsial dan pertanyaan saat nominal tidak jelas atau inf
         25000,
         app(IndonesianRupiahParser::class)->parse('Beli 2 kopi seharga dua puluh lima ribu'),
     );
+    $parser = app(IndonesianRupiahParser::class);
+    $this->assertSame(25000, $parser->parse('Bayar dua puluh lima rebu'));
+    $this->assertSame(25000, $parser->parse('Bayar 25rb'));
+    $this->assertSame(25000, $parser->parse('Bayar 25k'));
+    $this->assertSame(150000, $parser->parse('Bayar seratus lima puluh ribu'));
+    $this->assertSame(null, $parser->parse('Bayar dua juta setengah'));
 });
 
 it('menolak respons provider yang bukan JSON dengan error aman', function () {
     Http::fake([
-        '*chat/completions' => Http::response([
-            'choices' => [['message' => ['content' => 'bukan json']]],
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+            'candidates' => [['content' => ['parts' => [['text' => 'bukan json']]]]],
         ]),
     ]);
     $user = User::factory()->create();
@@ -263,7 +312,7 @@ it('menolak respons provider yang bukan JSON dengan error aman', function () {
 
 it('mengembalikan error aman saat provider gagal', function () {
     Http::fake([
-        '*chat/completions' => Http::response([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
             'error' => ['message' => 'private provider detail'],
         ], 500),
     ]);
@@ -279,9 +328,38 @@ it('mengembalikan error aman saat provider gagal', function () {
         ->and(Transaction::count())->toBe(0);
 });
 
+it('membedakan model Gemini tidak tersedia dan kuota habis dengan pesan aman', function (int $status, string $message, int $expectedStatus) {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+            'error' => ['message' => 'private provider detail'],
+        ], $status),
+    ]);
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ]);
+
+    $response->assertStatus($expectedStatus)->assertJsonPath('message', $message);
+    expect($response->getContent())->not->toContain('private provider detail')
+        ->and($response->getContent())->not->toContain('test-gemini-key')
+        ->and(Transaction::count())->toBe(0);
+})->with([
+    'model tidak tersedia' => [
+        404,
+        'Model Gemini tidak tersedia atau tidak valid. Administrator perlu memeriksa ID model dan akses project.',
+        502,
+    ],
+    'kuota habis' => [
+        429,
+        'Kuota layanan Gemini tercapai. Administrator dapat memeriksa kuota project.',
+        503,
+    ],
+]);
+
 it('mengembalikan 504 ketika provider AI timeout', function () {
     Http::fake([
-        '*chat/completions' => Http::failedConnection(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::failedConnection(
             'cURL error 28: Operation timed out after 30001 milliseconds',
         ),
     ]);
@@ -328,21 +406,60 @@ it('mengisolasi kategori dan dompet antarpengguna dan memvalidasi id dari AI', f
     ]);
 
     $response->assertOk()
-        ->assertJsonPath('data.draft.category_id', null)
-        ->assertJsonPath('data.draft.category_name', null)
+        ->assertJsonPath('data.draft.category_id', $ownCategory->id)
+        ->assertJsonPath('data.draft.category_name', 'Makan')
         ->assertJsonPath('data.draft.wallet_id', null)
         ->assertJsonPath('data.draft.wallet_name', null);
     Http::assertSent(function (ClientRequest $request) use ($ownCategory, $ownWallet, $foreignCategory, $foreignWallet) {
         $payload = $request->data();
-        $input = json_decode($payload['messages'][1]['content'], true);
+        $input = json_decode($payload['contents'][0]['parts'][0]['text'], true);
 
-        return $request->hasHeader('Authorization', 'Bearer test-openai-key')
-            && ($payload['response_format']['type'] ?? null) === 'json_schema'
+        return $request->url() === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent'
+            && $request->hasHeader('x-goog-api-key', 'test-gemini-key')
+            && ($payload['generationConfig']['responseMimeType'] ?? null) === 'application/json'
             && array_column($input['categories'], 'id') === [$ownCategory->id]
             && array_column($input['wallets'], 'id') === [$ownWallet->id]
             && ! in_array($foreignCategory->id, array_column($input['categories'], 'id'), true)
-            && ! in_array($foreignWallet->id, array_column($input['wallets'], 'id'), true);
+            && ! in_array($foreignWallet->id, array_column($input['wallets'], 'id'), true)
+            && ! str_contains($request->body(), 'test-gemini-key')
+            && ! str_contains($request->body(), 'private');
     });
+});
+
+it('menggunakan fallback kategori deterministik hanya untuk kategori aktif milik user dengan tipe cocok', function () {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $ownCategory = voiceParseCategory($user, 'Makan', 'expense');
+    $foreignCategory = voiceParseCategory($other, 'Minum', 'expense');
+    $wrongTypeCategory = voiceParseCategory($user, 'Gaji', 'income');
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'category_id' => $foreignCategory->id,
+        'category_confidence' => 0.2,
+    ]));
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.draft.category_id', $ownCategory->id)
+        ->assertJsonPath('data.draft.category_name', 'Makan')
+        ->assertJsonPath('data.draft.field_status.category_id.source', 'inferred')
+        ->assertJsonPath('data.draft.field_status.category_id.confidence', 0.7);
+
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_type' => 'expense',
+        'category_id' => $wrongTypeCategory->id,
+        'category_confidence' => 0.99,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Menerima gaji dua puluh ribu',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.category_id', null)
+        ->assertJsonPath('data.draft.category_name', null);
+
+    expect(Transaction::count())->toBe(0);
 });
 
 it('tidak mempercayai id kategori bertipe salah dan tidak pernah menyimpan transaksi', function () {
@@ -364,7 +481,7 @@ it('tidak mempercayai id kategori bertipe salah dan tidak pernah menyimpan trans
 });
 
 it('mengembalikan 503 tanpa memanggil provider jika API key tidak tersedia', function () {
-    config(['services.openai.api_key' => null]);
+    config(['services.gemini.api_key' => null]);
     $user = User::factory()->create();
 
     $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [

@@ -6,6 +6,7 @@ use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ReceiptParseController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\TransferController;
@@ -58,4 +59,6 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('throttle:voice-transcription');
     Route::post('/smart-input/voice/parse', [VoiceTransactionParseController::class, 'store'])
         ->middleware('throttle:voice-parse');
+    Route::post('/smart-input/receipt/parse', [ReceiptParseController::class, 'store'])
+        ->middleware('throttle:receipt-parse');
 });

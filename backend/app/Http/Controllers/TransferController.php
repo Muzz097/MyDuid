@@ -26,12 +26,12 @@ class TransferController extends Controller
     public function index(Request $request)
     {
         $request->validate([
-            'month'     => ['nullable', 'date_format:Y-m'],
+            'month' => ['nullable', 'date_format:Y-m'],
             'date_from' => ['nullable', 'date_format:Y-m-d'],
-            'date_to'   => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'wallet_id' => ['nullable', 'integer'],
-            'search'    => ['nullable', 'string', 'max:200'],
-            'per_page'  => ['nullable', 'integer', 'min:1', 'max:200'],
+            'search' => ['nullable', 'string', 'max:200'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
         $q = $request->user()->transfers()->with(self::WITH);
@@ -64,7 +64,7 @@ class TransferController extends Controller
             $term = trim($search);
             $q->where(function ($sub) use ($term) {
                 $sub->where('notes', 'ilike', "%{$term}%")
-                    ->orWhereHas('sourceWallet',      fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"))
+                    ->orWhereHas('sourceWallet', fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"))
                     ->orWhereHas('destinationWallet', fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"));
             });
         }

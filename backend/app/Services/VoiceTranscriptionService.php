@@ -3,27 +3,30 @@
 namespace App\Services;
 
 use App\Exceptions\TranscriptionException;
+use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
 class VoiceTranscriptionService
 {
+    private const API_BASE_URL = 'https://generativelanguage.googleapis.com';
+
     private const TEMP_DIRECTORY = 'tmp/voice-transcriptions';
 
     private const TEMP_DISK = 'local';
 
     /**
-     * Transkripsi file audio melalui OpenAI.
-     *
-     * @return array{text: string, language: string|null, duration_seconds: float|null, model: string}
+     * @return array{text: string, language: string|null, duration_seconds: null, model: string}
      */
-    public function transcribe(UploadedFile $file): array
+    public function transcribe(UploadedFile $file, User $user): array
     {
-        $apiKey = trim((string) config('services.openai.api_key'));
+        $apiKey = trim((string) config('services.gemini.api_key'));
 
         if ($apiKey === '') {
             throw new TranscriptionException(
@@ -32,15 +35,14 @@ class VoiceTranscriptionService
             );
         }
 
-        $model = trim((string) config('services.openai.transcription.model', 'gpt-transcribe')) ?: 'gpt-transcribe';
-        $language = trim((string) config('services.openai.transcription.language', 'id'));
-        $timeout = max(1, (int) config('services.openai.transcription.timeout', 60));
-        $connectTimeout = max(1, (int) config('services.openai.transcription.connect_timeout', 10));
-        $baseUrl = rtrim((string) config('services.openai.base_url', 'https://api.openai.com/v1'), '/');
-
-        $extension = strtolower($file->getClientOriginalExtension()) ?: 'audio';
-        $filename = Str::uuid()->toString().'.'.$extension;
+        $model = trim((string) config('services.gemini.transcription.model', 'gemini-3.5-transcribe')) ?: 'gemini-3.5-transcribe';
+        $language = trim((string) config('services.gemini.transcription.language', 'id-ID')) ?: 'id-ID';
+        $timeout = max(1, (int) config('services.gemini.transcription.timeout', 90));
+        $connectTimeout = max(1, (int) config('services.gemini.transcription.connect_timeout', 10));
+        $filename = Str::uuid()->toString();
         $path = null;
+        $remoteFileName = null;
+        $operation = 'audio upload';
 
         try {
             $path = Storage::disk(self::TEMP_DISK)->putFileAs(self::TEMP_DIRECTORY, $file, $filename);
@@ -52,81 +54,83 @@ class VoiceTranscriptionService
                 );
             }
 
-            $stream = Storage::disk(self::TEMP_DISK)->readStream($path);
-
-            if (! is_resource($stream)) {
+            $audio = Storage::disk(self::TEMP_DISK)->get($path);
+            if (! is_string($audio) || $audio === '') {
                 throw new TranscriptionException(
                     'File audio tidak dapat dibaca. Silakan unggah ulang.',
                     500,
                 );
             }
 
-            $payload = [
-                'model' => $model,
-                'response_format' => 'json',
-            ];
+            $mimeType = $this->resolveMimeType($file);
+            $uploadUrl = $this->startUpload(
+                $apiKey,
+                strlen($audio),
+                $mimeType,
+                $timeout,
+                $connectTimeout,
+                $model,
+            );
 
-            if ($language !== '') {
-                if (str_starts_with($model, 'gpt-transcribe')) {
-                    $payload['languages[]'] = $language;
-                } else {
-                    $payload['language'] = $language;
-                }
+            $operation = 'audio transfer';
+            $uploadResponse = Http::withHeaders([
+                'Content-Length' => (string) strlen($audio),
+                'X-Goog-Upload-Offset' => '0',
+                'X-Goog-Upload-Command' => 'upload, finalize',
+            ])
+                ->acceptJson()
+                ->timeout($timeout)
+                ->connectTimeout($connectTimeout)
+                ->withBody($audio, $mimeType)
+                ->post($uploadUrl);
+
+            $this->throwProviderError($uploadResponse, $operation, $model);
+
+            $remoteFile = $uploadResponse->json('file');
+            if (! is_array($remoteFile)
+                || ! is_string($remoteFile['name'] ?? null)
+                || ! is_string($remoteFile['uri'] ?? null)
+                || ! preg_match('/^files\/[a-zA-Z0-9-]+$/', $remoteFile['name'])) {
+                throw $this->invalidProviderResponse($operation, $model);
             }
 
-            try {
-                $response = Http::withToken($apiKey)
-                    ->acceptJson()
-                    ->timeout($timeout)
-                    ->connectTimeout($connectTimeout)
-                    ->attach('file', $stream, $filename, [
-                        'Content-Type' => $this->resolveMimeType($file),
-                    ])
-                    ->post($baseUrl.'/audio/transcriptions', $payload);
-            } catch (ConnectionException $exception) {
-                throw $this->connectionException($exception);
-            } catch (Throwable) {
-                throw new TranscriptionException(
-                    'Layanan transkripsi gagal memproses audio. Silakan coba lagi.',
-                    502,
-                );
-            } finally {
-                if (is_resource($stream)) {
-                    fclose($stream);
-                }
+            $remoteFileName = $remoteFile['name'];
+            $this->waitUntilFileIsActive(
+                $apiKey,
+                $remoteFileName,
+                is_string($remoteFile['state'] ?? null) ? $remoteFile['state'] : '',
+                $timeout,
+                $connectTimeout,
+                $model,
+            );
+
+            $operation = 'transcription';
+            $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
+                ->acceptJson()
+                ->timeout($timeout)
+                ->connectTimeout($connectTimeout)
+                ->post(self::API_BASE_URL.'/v1beta/interactions', [
+                    'model' => 'models/'.$model,
+                    'input' => [
+                        [
+                            'type' => 'file',
+                            'file_uri' => $remoteFile['uri'],
+                        ],
+                    ],
+                    'generation_config' => [
+                        'transcription_config' => [
+                            'language_codes' => [$language],
+                            'custom_vocabulary' => $this->customVocabulary($user),
+                        ],
+                    ],
+                ]);
+
+            $this->throwProviderError($response, $operation, $model);
+
+            $text = $this->transcriptionText($response);
+            if ($text === null) {
+                throw $this->invalidProviderResponse($operation, $model);
             }
-
-            if (in_array($response->status(), [401, 403], true)) {
-                throw new TranscriptionException(
-                    'Layanan transkripsi tidak dapat memproses permintaan. Silakan coba lagi nanti.',
-                    502,
-                );
-            }
-
-            if ($response->status() === 429) {
-                throw new TranscriptionException(
-                    'Layanan transkripsi sedang sibuk. Silakan coba lagi beberapa saat lagi.',
-                    503,
-                );
-            }
-
-            if ($response->failed()) {
-                throw new TranscriptionException(
-                    'Layanan transkripsi gagal memproses audio. Silakan coba lagi.',
-                    502,
-                );
-            }
-
-            $data = $response->json();
-
-            if (! is_array($data) || ! isset($data['text']) || ! is_string($data['text'])) {
-                throw new TranscriptionException(
-                    'Respons layanan transkripsi tidak valid. Silakan coba lagi.',
-                    502,
-                );
-            }
-
-            $text = trim($data['text']);
 
             if ($text === '') {
                 throw new TranscriptionException(
@@ -137,28 +141,213 @@ class VoiceTranscriptionService
 
             return [
                 'text' => $text,
-                'language' => $this->detectLanguage($data, $language),
-                'duration_seconds' => $this->detectDuration($data),
+                'language' => $language !== '' ? $language : null,
+                'duration_seconds' => null,
                 'model' => $model,
             ];
         } catch (TranscriptionException $exception) {
             throw $exception;
-        } catch (Throwable) {
+        } catch (ConnectionException $exception) {
+            throw $this->connectionException($exception, $operation, $model);
+        } catch (Throwable $exception) {
+            Log::error('Gemini voice transcription failed unexpectedly.', [
+                'operation' => $operation,
+                'model' => $model,
+                'exception' => $exception::class,
+            ]);
+
             throw new TranscriptionException(
-                'File audio tidak dapat diproses. Silakan unggah ulang.',
-                500,
+                'Layanan transkripsi gagal memproses audio. Silakan coba lagi.',
+                502,
             );
         } finally {
+            if (is_string($remoteFileName)) {
+                $this->deleteRemoteFile($apiKey, $remoteFileName, $timeout, $connectTimeout);
+            }
+
             if (is_string($path) && $path !== '') {
                 Storage::disk(self::TEMP_DISK)->delete($path);
             }
         }
     }
 
-    private function connectionException(ConnectionException $exception): TranscriptionException
-    {
-        $message = strtolower($exception->getMessage());
+    private function startUpload(
+        string $apiKey,
+        int $size,
+        string $mimeType,
+        int $timeout,
+        int $connectTimeout,
+        string $model,
+    ): string {
+        $response = Http::withHeaders([
+            'x-goog-api-key' => $apiKey,
+            'X-Goog-Upload-Protocol' => 'resumable',
+            'X-Goog-Upload-Command' => 'start',
+            'X-Goog-Upload-Header-Content-Length' => (string) $size,
+            'X-Goog-Upload-Header-Content-Type' => $mimeType,
+        ])
+            ->acceptJson()
+            ->timeout($timeout)
+            ->connectTimeout($connectTimeout)
+            ->post(self::API_BASE_URL.'/upload/v1beta/files', [
+                'file' => ['display_name' => 'voice-'.Str::uuid()->toString()],
+            ]);
 
+        $this->throwProviderError($response, 'audio upload initialization', $model);
+
+        $uploadUrl = $response->header('x-goog-upload-url');
+        if (! is_string($uploadUrl) || ! str_starts_with($uploadUrl, 'https://')) {
+            throw $this->invalidProviderResponse('audio upload initialization', $model);
+        }
+
+        return $uploadUrl;
+    }
+
+    private function waitUntilFileIsActive(
+        string $apiKey,
+        string $fileName,
+        string $state,
+        int $timeout,
+        int $connectTimeout,
+        string $model,
+    ): void {
+        for ($attempt = 0; $state === 'PROCESSING' && $attempt < 4; $attempt++) {
+            usleep(250000);
+
+            $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
+                ->acceptJson()
+                ->timeout($timeout)
+                ->connectTimeout($connectTimeout)
+                ->get(self::API_BASE_URL.'/v1beta/'.$fileName);
+
+            $this->throwProviderError($response, 'audio file status', $model);
+            $state = (string) $response->json('state');
+        }
+
+        if ($state !== 'ACTIVE') {
+            Log::warning('Gemini audio file was not ready for transcription.', [
+                'operation' => 'audio file status',
+                'model' => $model,
+                'state' => in_array($state, ['PROCESSING', 'FAILED'], true) ? $state : 'invalid',
+            ]);
+
+            throw new TranscriptionException(
+                'File audio belum siap diproses. Silakan coba lagi.',
+                502,
+            );
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function customVocabulary(User $user): array
+    {
+        $names = array_merge(
+            $user->wallets()->where('is_active', true)->orderBy('name')->pluck('name')->all(),
+            $user->categories()->where('is_active', true)->orderBy('name')->pluck('name')->all(),
+        );
+        $vocabulary = [];
+        $seen = [];
+        $length = 0;
+
+        foreach ($names as $name) {
+            $term = trim((string) $name);
+            $normalized = mb_strtolower($term);
+            $nextLength = mb_strlen($term) + ($vocabulary === [] ? 0 : 2);
+
+            if ($term === '' || isset($seen[$normalized]) || count($vocabulary) >= 100 || $length + $nextLength > 400) {
+                continue;
+            }
+
+            $vocabulary[] = $term;
+            $seen[$normalized] = true;
+            $length += $nextLength;
+        }
+
+        return $vocabulary;
+    }
+
+    private function transcriptionText(Response $response): ?string
+    {
+        $text = $response->json('output_text');
+        if (is_string($text)) {
+            return trim($text);
+        }
+
+        $outputs = $response->json('outputs');
+        if (! is_array($outputs)) {
+            return null;
+        }
+
+        foreach ($outputs as $output) {
+            if (is_array($output) && ($output['type'] ?? null) === 'text' && is_string($output['text'] ?? null)) {
+                return trim($output['text']);
+            }
+        }
+
+        return null;
+    }
+
+    private function throwProviderError(Response $response, string $operation, string $model): void
+    {
+        if (! $response->failed()) {
+            return;
+        }
+
+        $status = $response->status();
+        Log::warning('Gemini voice transcription provider returned an error.', [
+            'operation' => $operation,
+            'model' => $model,
+            'http_status' => $status,
+        ]);
+
+        if ($status === 429) {
+            throw new TranscriptionException(
+                'Kuota layanan Gemini tercapai. Administrator dapat memeriksa kuota project.',
+                503,
+            );
+        }
+
+        if ($operation === 'transcription' && in_array($status, [400, 404], true)) {
+            throw new TranscriptionException(
+                'Model Gemini tidak tersedia atau tidak valid. Administrator perlu memeriksa ID model dan akses project.',
+                502,
+            );
+        }
+
+        if (in_array($status, [401, 403], true)) {
+            throw new TranscriptionException(
+                'Konfigurasi atau akses Gemini tidak valid. Administrator perlu memeriksa GEMINI_API_KEY dan izin project.',
+                503,
+            );
+        }
+
+        if (in_array($status, [408, 504], true)) {
+            throw new TranscriptionException(
+                'Layanan transkripsi tidak merespons tepat waktu. Silakan coba lagi.',
+                504,
+            );
+        }
+
+        throw new TranscriptionException(
+            'Layanan transkripsi gagal memproses audio. Silakan coba lagi.',
+            502,
+        );
+    }
+
+    private function connectionException(
+        ConnectionException $exception,
+        string $operation,
+        string $model,
+    ): TranscriptionException {
+        Log::warning('Gemini voice transcription connection failed.', [
+            'operation' => $operation,
+            'model' => $model,
+            'exception' => $exception::class,
+        ]);
+
+        $message = strtolower($exception->getMessage());
         if (str_contains($message, 'timed out') || str_contains($message, 'timeout') || str_contains($message, 'curl error 28')) {
             return new TranscriptionException(
                 'Layanan transkripsi tidak merespons tepat waktu. Silakan coba lagi.',
@@ -172,43 +361,37 @@ class VoiceTranscriptionService
         );
     }
 
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    private function detectLanguage(array $data, string $fallback): ?string
+    private function invalidProviderResponse(string $operation, string $model): TranscriptionException
     {
-        if (isset($data['languages']) && is_array($data['languages'])) {
-            foreach ($data['languages'] as $language) {
-                if (is_array($language)
-                    && isset($language['code'])
-                    && is_string($language['code'])
-                    && $language['code'] !== '') {
-                    return $language['code'];
-                }
-            }
-        }
+        Log::warning('Gemini voice transcription provider returned an invalid response.', [
+            'operation' => $operation,
+            'model' => $model,
+        ]);
 
-        if (isset($data['language']) && is_string($data['language']) && $data['language'] !== '') {
-            return $data['language'];
-        }
-
-        return $fallback !== '' ? $fallback : null;
+        return new TranscriptionException(
+            'Respons layanan transkripsi tidak valid. Silakan coba lagi.',
+            502,
+        );
     }
 
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    private function detectDuration(array $data): ?float
+    private function deleteRemoteFile(string $apiKey, string $fileName, int $timeout, int $connectTimeout): void
     {
-        if (isset($data['duration']) && is_numeric($data['duration'])) {
-            return round((float) $data['duration'], 2);
-        }
+        try {
+            $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
+                ->timeout($timeout)
+                ->connectTimeout($connectTimeout)
+                ->delete(self::API_BASE_URL.'/v1beta/'.$fileName);
 
-        if (isset($data['usage']['seconds']) && is_numeric($data['usage']['seconds'])) {
-            return round((float) $data['usage']['seconds'], 2);
+            if ($response->failed()) {
+                Log::warning('Gemini temporary audio file could not be deleted.', [
+                    'http_status' => $response->status(),
+                ]);
+            }
+        } catch (Throwable $exception) {
+            Log::warning('Gemini temporary audio file cleanup failed.', [
+                'exception' => $exception::class,
+            ]);
         }
-
-        return null;
     }
 
     private function resolveMimeType(UploadedFile $file): string

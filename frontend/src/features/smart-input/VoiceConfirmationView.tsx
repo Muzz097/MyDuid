@@ -14,6 +14,7 @@ type VoiceConfirmationViewProps = {
   onConfirmSave: () => void
   onEditDraft: () => void
   onRecordAgain: () => void
+  retryLabel?: string
   onCancel: () => void
 }
 
@@ -38,6 +39,7 @@ export function VoiceConfirmationView({
   onConfirmSave,
   onEditDraft,
   onRecordAgain,
+  retryLabel = 'Rekam Ulang',
   onCancel,
 }: VoiceConfirmationViewProps) {
   const selectedCategory = categories.find((c) => c.id === draft.categoryId)
@@ -155,7 +157,7 @@ export function VoiceConfirmationView({
             onClick={onRecordAgain}
             leftIcon={<RotateCcw size={15} strokeWidth={1.85} aria-hidden />}
           >
-            Rekam Ulang
+            {retryLabel}
           </Button>
         </div>
 

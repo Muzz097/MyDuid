@@ -17,7 +17,10 @@ class VoiceTranscriptionController extends Controller
     public function store(TranscribeVoiceRequest $request): JsonResponse
     {
         try {
-            $result = $this->transcriptionService->transcribe($request->file('audio'));
+            $result = $this->transcriptionService->transcribe(
+                $request->file('audio'),
+                $request->user(),
+            );
         } catch (TranscriptionException $exception) {
             return response()->json([
                 'message' => $exception->getMessage(),

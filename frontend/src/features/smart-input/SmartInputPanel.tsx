@@ -114,10 +114,12 @@ export function SmartInputPanel() {
             id="smart-input-tabpanel-receipt"
             aria-labelledby="smart-input-tab-receipt"
           >
-            <ReceiptModeFoundation
-              stage={state.stage}
-              onFallbackManual={handleFallbackManual}
-            />
+            {state.open && (
+              <ReceiptModeFoundation
+                stage={state.stage}
+                onFallbackManual={handleFallbackManual}
+              />
+            )}
           </div>
         ) : (
           <div

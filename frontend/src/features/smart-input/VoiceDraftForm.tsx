@@ -30,6 +30,8 @@ import type { Category, TransactionType, Wallet } from '@/types'
 
 type VoiceDraftFormProps = {
   transcript: string
+  inputSummaryLabel?: string
+  retryLabel?: string
   draft: SmartInputDraft
   wallets: Wallet[]
   categories: Category[]
@@ -82,6 +84,8 @@ function FieldSourceBadge({
 
 export function VoiceDraftForm({
   transcript,
+  inputSummaryLabel = 'Transkrip Ucapan Anda',
+  retryLabel = 'Rekam Ulang',
   draft,
   wallets,
   categories,
@@ -164,7 +168,7 @@ export function VoiceDraftForm({
       {/* Original Transcript */}
       <div className="rounded-[var(--radius-card)] border border-line bg-muted/40 p-3.5">
         <p className="text-[11px] font-bold uppercase tracking-wide text-ink-soft">
-          Transkrip Ucapan Anda
+          {inputSummaryLabel}
         </p>
         <p className="mt-1 text-xs leading-relaxed text-ink">
           “{transcript}”
@@ -509,7 +513,7 @@ export function VoiceDraftForm({
             onClick={onRecordAgain}
             leftIcon={<RotateCcw size={15} strokeWidth={1.85} aria-hidden />}
           >
-            Rekam Ulang
+            {retryLabel}
           </Button>
           <Button
             type="button"

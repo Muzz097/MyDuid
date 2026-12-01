@@ -11,7 +11,7 @@ use Illuminate\Validation\Validator;
 class TranscribeVoiceRequest extends FormRequest
 {
     /**
-     * Format audio yang didukung OpenAI Audio Transcription API.
+     * Format audio yang didukung Gemini Files API.
      *
      * @var list<string>
      */

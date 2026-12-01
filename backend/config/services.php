@@ -14,19 +14,23 @@ return [
     |
     */
 
-    'openai' => [
-        'api_key' => env('OPENAI_API_KEY'),
-        'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+    'gemini' => [
+        'api_key' => env('GEMINI_API_KEY'),
         'transcription' => [
-            'model' => env('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'),
-            'language' => env('OPENAI_TRANSCRIPTION_LANGUAGE', 'id'),
-            'timeout' => (int) env('OPENAI_TRANSCRIPTION_TIMEOUT', 60),
-            'connect_timeout' => (int) env('OPENAI_TRANSCRIPTION_CONNECT_TIMEOUT', 10),
+            'model' => env('GEMINI_TRANSCRIPTION_MODEL', 'gemini-3.5-transcribe'),
+            'language' => env('GEMINI_TRANSCRIPTION_LANGUAGE', 'id-ID'),
+            'timeout' => (int) env('GEMINI_TRANSCRIPTION_TIMEOUT', 90),
+            'connect_timeout' => (int) env('GEMINI_TRANSCRIPTION_CONNECT_TIMEOUT', 10),
         ],
         'voice_parsing' => [
-            'model' => env('OPENAI_VOICE_PARSING_MODEL', 'gpt-4o-mini'),
-            'timeout' => (int) env('OPENAI_VOICE_PARSING_TIMEOUT', 30),
-            'connect_timeout' => (int) env('OPENAI_VOICE_PARSING_CONNECT_TIMEOUT', 10),
+            'model' => env('GEMINI_VOICE_PARSING_MODEL', 'gemini-3.1-flash-lite'),
+            'timeout' => (int) env('GEMINI_VOICE_PARSING_TIMEOUT', 30),
+            'connect_timeout' => (int) env('GEMINI_VOICE_PARSING_CONNECT_TIMEOUT', 10),
+        ],
+        'receipt_parsing' => [
+            'model' => env('GEMINI_RECEIPT_PARSING_MODEL', 'gemini-3.1-flash-lite'),
+            'timeout' => (int) env('GEMINI_RECEIPT_PARSING_TIMEOUT', 60),
+            'connect_timeout' => (int) env('GEMINI_RECEIPT_PARSING_CONNECT_TIMEOUT', 10),
         ],
     ],
 

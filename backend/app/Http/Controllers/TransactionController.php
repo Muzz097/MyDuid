@@ -24,16 +24,16 @@ class TransactionController extends Controller
     public function index(Request $request)
     {
         $request->validate([
-            'month'        => ['nullable', 'date_format:Y-m'],
-            'date'         => ['nullable', 'date_format:Y-m-d'],
-            'date_from'    => ['nullable', 'date_format:Y-m-d'],
-            'date_to'      => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
-            'wallet_id'    => ['nullable', 'integer'],
-            'category_id'  => ['nullable', 'integer'],
+            'month' => ['nullable', 'date_format:Y-m'],
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'wallet_id' => ['nullable', 'integer'],
+            'category_id' => ['nullable', 'integer'],
             'category_ids' => ['nullable', 'string'],   // comma-separated integers
-            'type'         => ['nullable', 'in:income,expense'],
-            'search'       => ['nullable', 'string', 'max:200'],
-            'per_page'     => ['nullable', 'integer', 'min:1', 'max:200'],
+            'type' => ['nullable', 'in:income,expense'],
+            'search' => ['nullable', 'string', 'max:200'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
         $q = $request->user()->transactions()->with(['wallet:id,name', 'category:id,name,icon_key']);
@@ -85,7 +85,7 @@ class TransactionController extends Controller
             $q->where(function ($sub) use ($term) {
                 $sub->where('notes', 'ilike', "%{$term}%")
                     ->orWhereHas('category', fn ($cq) => $cq->where('name', 'ilike', "%{$term}%"))
-                    ->orWhereHas('wallet',   fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"));
+                    ->orWhereHas('wallet', fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"));
             });
         }
 

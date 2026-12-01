@@ -12,11 +12,15 @@ class IndonesianRupiahParser
     public function parse(string $transcript): ?int
     {
         $text = mb_strtolower($transcript);
+        if (preg_match('/\b(?:ribu|rebu|juta|miliar|milyar)\s+setengah\b/u', $text) === 1) {
+            return null;
+        }
+
         $explicitAmounts = [];
         $contextualAmounts = [];
 
         preg_match_all(
-            '/(?<![\p{L}\p{N}])(?<currency>rp\.?\s*)?(?<number>\d[\d.,]*)(?:\s*(?<scale>ribu|rb|juta|jt|miliar|milyar|k|b)(?![\p{L}]))?(?:\s*(?<unit>rupiah|perak))?/iu',
+            '/(?<![\p{L}\p{N}])(?<currency>rp\.?\s*)?(?<number>\d[\d.,]*)(?:\s*(?<scale>ribu|rebu|rb|juta|jt|miliar|milyar|k|b)(?![\p{L}]))?(?:\s*(?<unit>rupiah|perak))?/iu',
             $text,
             $digitMatches,
             PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL,
@@ -62,7 +66,7 @@ class IndonesianRupiahParser
         }
 
         preg_match_all(
-            '/(?<![\p{L}])(?<number>(?:(?:nol|satu|sebelas|sepuluh|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|seratus|seribu|sepuluh|puluh|belas|ratus)[\s-]+)*(?:nol|satu|sebelas|sepuluh|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|seratus|seribu|sepuluh|puluh|belas|ratus))\s+(?<scale>ribu|juta|miliar|milyar|rupiah|perak)\b/iu',
+            '/(?<![\p{L}])(?<number>(?:(?:nol|satu|sebelas|sepuluh|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|seratus|seribu|sepuluh|puluh|belas|ratus)[\s-]+)*(?:nol|satu|sebelas|sepuluh|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|seratus|seribu|sepuluh|puluh|belas|ratus))\s+(?<scale>ribu|rebu|juta|miliar|milyar|rupiah|perak)\b/iu',
             $text,
             $wordMatches,
             PREG_SET_ORDER,
@@ -114,7 +118,7 @@ class IndonesianRupiahParser
     private function scaleMultiplier(?string $scale): int
     {
         return match (mb_strtolower((string) $scale)) {
-            'ribu', 'rb', 'k' => 1000,
+            'ribu', 'rebu', 'rb', 'k' => 1000,
             'juta', 'jt' => 1000000,
             'miliar', 'milyar', 'b' => 1000000000,
             default => 1,
