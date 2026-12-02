@@ -37,7 +37,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { todayJakarta, shiftJakartaDate } from '@/lib/date'
-import type { TransactionType } from '@/types'
+import type { TransactionAllocation, TransactionType } from '@/types'
 
 // ---- Public filter shape ------------------------------------------------
 
@@ -71,6 +71,14 @@ export const DEFAULT_FILTERS: TransactionFilters = {
 
 // ---- API shapes --------------------------------------------------------
 
+export type ApiTransactionAllocation = {
+  id?: number
+  category_id: number
+  amount: number
+  description?: string | null
+  category?: { id: number; name: string; icon_key: string } | null
+}
+
 export type ApiTransaction = {
   id: number
   wallet_id: number
@@ -81,6 +89,8 @@ export type ApiTransaction = {
   notes: string | null
   created_at?: string | null
   updated_at?: string | null
+  is_split?: boolean
+  allocations?: ApiTransactionAllocation[]
   wallet?: { id: number; name: string } | null
   category?: { id: number; name: string; icon_key: string } | null
 }
@@ -120,6 +130,8 @@ export type FetchedTransaction = {
   amount: number
   date: string
   notes?: string
+  isSplit?: boolean
+  allocations?: TransactionAllocation[]
   createdAt?: string | null
   updatedAt?: string | null
   wallet?: { id: number; name: string } | null
@@ -233,6 +245,20 @@ export function mapTransaction(t: ApiTransaction): FetchedTransaction {
     amount: t.amount,
     date: t.transaction_date,
     notes: t.notes ?? undefined,
+    isSplit: t.is_split ?? false,
+    allocations: t.allocations?.map((allocation) => ({
+      id: allocation.id,
+      categoryId: allocation.category_id,
+      amount: allocation.amount,
+      description: allocation.description ?? null,
+      category: allocation.category
+        ? {
+            id: allocation.category.id,
+            name: allocation.category.name,
+            iconKey: allocation.category.icon_key,
+          }
+        : null,
+    })),
     createdAt: t.created_at ?? null,
     updatedAt: t.updated_at ?? null,
     wallet: t.wallet ?? null,

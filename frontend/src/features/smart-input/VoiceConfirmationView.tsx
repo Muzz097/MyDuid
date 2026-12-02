@@ -91,7 +91,9 @@ export function VoiceConfirmationView({
           <div className="flex items-start justify-between gap-4">
             <dt className="text-ink-soft">Kategori</dt>
             <dd className="text-right font-medium text-ink">
-              {selectedCategory?.name ?? '—'}
+              {draft.allocations.length > 0
+                ? `Dibagi ke ${draft.allocations.length} kategori`
+                : selectedCategory?.name ?? '—'}
             </dd>
           </div>
           <div className="flex items-start justify-between gap-4">
@@ -101,6 +103,39 @@ export function VoiceConfirmationView({
             </dd>
           </div>
         </dl>
+
+        {draft.allocations.length > 0 && (
+          <div className="mt-3 space-y-2 rounded-[var(--radius-control)] border border-line/70 bg-muted/25 p-3">
+            <p className="text-xs font-semibold text-ink">Rincian alokasi</p>
+            <ul className="space-y-1.5">
+              {draft.allocations.map((allocation, index) => {
+                const category = categories.find(
+                  (item) => item.id === allocation.categoryId,
+                )
+                return (
+                  <li
+                    key={index}
+                    className="flex items-start justify-between gap-3 text-xs"
+                  >
+                    <span className="min-w-0">
+                      <span className="font-medium text-ink">
+                        {category?.name ?? 'Kategori belum dipilih'}
+                      </span>
+                      {allocation.description.trim() && (
+                        <span className="block text-ink-soft">
+                          {allocation.description.trim()}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 font-semibold tabular-nums text-ink">
+                      {formatRupiah(allocation.amount)}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
       </div>
 
       {saveError && (

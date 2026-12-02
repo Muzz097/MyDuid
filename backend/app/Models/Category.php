@@ -42,4 +42,12 @@ class Category extends Model
     {
         return $this->hasMany(Transaction::class);
     }
+
+    /**
+     * Alokasi transaksi split yang memakai kategori ini.
+     */
+    public function transactionAllocations(): HasMany
+    {
+        return $this->hasMany(TransactionAllocation::class);
+    }
 }

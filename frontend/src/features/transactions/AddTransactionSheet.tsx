@@ -6,6 +6,11 @@ import { Sheet } from '@/components/ui/Sheet'
 import { useToast } from '@/components/ui/Toast'
 import { CategoryPickerField } from '@/features/transactions/CategoryPickerField'
 import { Keypad } from '@/features/transactions/Keypad'
+import {
+  SplitAllocationEditor,
+  createEmptyAllocation,
+} from '@/features/transactions/SplitAllocationEditor'
+import type { SmartInputAllocation } from '@/features/smart-input/types'
 import { cn } from '@/lib/cn'
 import { getIcon } from '@/lib/icons'
 import { formatRupiah } from '@/lib/money'
@@ -82,9 +87,28 @@ export function AddTransactionSheet({
   const [walletId, setWalletId] = useState<number | null>(null)
   const [date, setDate] = useState(() => initialDate ?? todayJakarta())
   const [notes, setNotes] = useState('')
+  const [allocations, setAllocations] = useState<SmartInputAllocation[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const amount = digits === '' ? 0 : Number(digits)
+  const hasAllocations = allocations.length > 0
+  const allocationsTotal = allocations.reduce(
+    (sum, allocation) => sum + allocation.amount,
+    0,
+  )
+  const splitValid =
+    !hasAllocations ||
+    (allocations.length >= 2 &&
+      allocations.every(
+        (allocation) =>
+          allocation.categoryId !== null &&
+          Number.isInteger(allocation.amount) &&
+          allocation.amount > 0,
+      ) &&
+      allocationsTotal === amount)
+  const primaryCategoryId = hasAllocations
+    ? allocations[0]?.categoryId ?? null
+    : categoryId
 
   const wasOpenRef = useRef(false)
 
@@ -97,6 +121,7 @@ export function AddTransactionSheet({
     setDigits('')
     setDate(initialDate ?? todayJakarta())
     setNotes('')
+    setAllocations([])
 
     if (initialWalletId != null) {
       setWalletId(initialWalletId)
@@ -143,28 +168,39 @@ export function AddTransactionSheet({
   async function handleSave() {
     if (isSubmitting) return
     if (!Number.isInteger(amount) || amount <= 0) return
-    if (categoryId == null || walletId == null) return
+    if (!splitValid) return
+    if (primaryCategoryId == null || walletId == null) return
 
     setIsSubmitting(true)
     try {
-      const selectedCategory = categories.find((c) => c.id === categoryId)
+      const selectedCategory = categories.find((c) => c.id === primaryCategoryId)
       const selectedWallet = activeWallets.find((w) => w.id === walletId)
 
       const tx = await addTransaction({
         walletId,
-        categoryId,
+        categoryId: primaryCategoryId,
         type,
         amount,
         date,
         notes: notes.trim() || undefined,
+        allocations: hasAllocations
+          ? allocations.map((allocation) => ({
+              categoryId: allocation.categoryId as number,
+              amount: allocation.amount,
+              description: allocation.description.trim() || null,
+            }))
+          : undefined,
       })
 
-      writeStoredId(LAST_CATEGORY_KEY, categoryId)
+      writeStoredId(LAST_CATEGORY_KEY, primaryCategoryId)
       writeStoredId(LAST_WALLET_KEY, walletId)
       onClose()
       onSaved?.()
 
-      const detailText = `${selectedCategory?.name ?? (type === 'income' ? 'Pemasukan' : 'Pengeluaran')} • ${formatRupiah(amount)}${selectedWallet ? ` (${selectedWallet.name})` : ''}`
+      const categoryLabel = hasAllocations
+        ? `Dibagi ke ${allocations.length} kategori`
+        : (selectedCategory?.name ?? (type === 'income' ? 'Pemasukan' : 'Pengeluaran'))
+      const detailText = `${categoryLabel} • ${formatRupiah(amount)}${selectedWallet ? ` (${selectedWallet.name})` : ''}`
 
       show({
         message: 'Transaksi berhasil disimpan',
@@ -205,7 +241,8 @@ export function AddTransactionSheet({
     !isSubmitting &&
     Number.isInteger(amount) &&
     amount > 0 &&
-    categoryId != null &&
+    splitValid &&
+    primaryCategoryId != null &&
     walletId != null
 
   return (
@@ -219,7 +256,10 @@ export function AddTransactionSheet({
           <button
             type="button"
             aria-pressed={type === 'expense'}
-            onClick={() => setType('expense')}
+            onClick={() => {
+              setType('expense')
+              setAllocations([])
+            }}
             className={cn(
               'min-h-11 rounded-[calc(var(--radius-control)-2px)] text-sm font-semibold transition duration-200 active:scale-[0.98]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400',
@@ -233,7 +273,10 @@ export function AddTransactionSheet({
           <button
             type="button"
             aria-pressed={type === 'income'}
-            onClick={() => setType('income')}
+            onClick={() => {
+              setType('income')
+              setAllocations([])
+            }}
             className={cn(
               'min-h-11 rounded-[calc(var(--radius-control)-2px)] text-sm font-semibold transition duration-200 active:scale-[0.98]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400',
@@ -260,8 +303,35 @@ export function AddTransactionSheet({
           type={type}
           categories={categories}
           value={categoryId}
+          label={hasAllocations ? 'Kategori utama (opsional)' : undefined}
           onChange={(id) => setCategoryId(id)}
         />
+
+        {!hasAllocations ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="md"
+            fullWidth
+            disabled={amount <= 0}
+            onClick={() =>
+              setAllocations([
+                { ...createEmptyAllocation(), categoryId },
+                createEmptyAllocation(),
+              ])
+            }
+          >
+            Bagi ke beberapa kategori
+          </Button>
+        ) : (
+          <SplitAllocationEditor
+            total={amount}
+            type={type}
+            categories={categories}
+            allocations={allocations}
+            onChange={setAllocations}
+          />
+        )}
 
         {!lockWallet && (
           <div>

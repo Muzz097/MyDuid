@@ -5,6 +5,7 @@ import {
   Check,
   Mic,
   Pencil,
+  ReceiptText,
   RotateCcw,
   Sparkles,
   Wallet as WalletIconLucide,
@@ -15,6 +16,10 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { CategoryPickerField } from '@/features/transactions/CategoryPickerField'
+import {
+  SplitAllocationEditor,
+  type SplitSuggestion,
+} from '@/features/transactions/SplitAllocationEditor'
 import type {
   SmartInputDraft,
   SmartInputValueSource,
@@ -39,6 +44,9 @@ type VoiceDraftFormProps = {
   onContinueConfirm: () => void
   onRecordAgain: () => void
   onCancel: () => void
+  enableSplit?: boolean
+  itemSuggestions?: SplitSuggestion[]
+  taxAmount?: number | null
 }
 
 function FieldSourceBadge({
@@ -63,6 +71,14 @@ function FieldSourceBadge({
       <Badge variant="brand" size="sm">
         <Sparkles size={11} strokeWidth={2} aria-hidden />
         <span>Saran i-AI</span>
+      </Badge>
+    )
+  }
+  if (source === 'receipt') {
+    return (
+      <Badge variant="info" size="sm">
+        <ReceiptText size={11} strokeWidth={2} aria-hidden />
+        <span>Dari Struk</span>
       </Badge>
     )
   }
@@ -93,6 +109,9 @@ export function VoiceDraftForm({
   onContinueConfirm,
   onRecordAgain,
   onCancel,
+  enableSplit = false,
+  itemSuggestions = [],
+  taxAmount = null,
 }: VoiceDraftFormProps) {
   const dateInputId = useId()
   const typeGroupRef = useRef<HTMLDivElement>(null)
@@ -173,6 +192,11 @@ export function VoiceDraftForm({
         <p className="mt-1 text-xs leading-relaxed text-ink">
           “{transcript}”
         </p>
+        {taxAmount !== null && taxAmount > 0 && (
+          <p className="mt-2 text-xs text-ink-soft">
+            Pajak terbaca dari struk: <span className="font-semibold tabular-nums text-ink">{formatRupiah(taxAmount)}</span>
+          </p>
+        )}
       </div>
 
       {/* Missing / Clarification Prompt */}
@@ -368,16 +392,16 @@ export function VoiceDraftForm({
           <FieldSourceBadge
             source={draft.sources.categoryId}
             confidence={draft.confidence.categoryId}
-            requiredMissing={draft.categoryId === null}
+            requiredMissing={draft.categoryId === null && draft.allocations.length === 0}
           />
         </div>
         {draft.type ? (
           <CategoryPickerField
-            label=""
+            label={draft.allocations.length > 0 ? 'Kategori utama (opsional)' : ''}
             type={draft.type}
             categories={categories}
             value={draft.categoryId}
-            error={errors.categoryId}
+            error={draft.allocations.length === 0 ? errors.categoryId : undefined}
             onChange={(nextCategoryId) =>
               onChangeDraft((prev) => ({
                 ...prev,
@@ -393,6 +417,32 @@ export function VoiceDraftForm({
           </p>
         )}
       </div>
+
+      {/* 5b. Split allocation (optional) */}
+      {enableSplit && (
+        <div className="space-y-1.5">
+          <SplitAllocationEditor
+            total={draft.amount}
+            type={draft.type ?? 'expense'}
+            categories={categories}
+            allocations={draft.allocations}
+            suggestions={itemSuggestions}
+            onChange={(allocations) =>
+              onChangeDraft((prev) => ({
+                ...prev,
+                allocations,
+                categoryId:
+                  allocations.length > 0
+                    ? (allocations[0].categoryId ?? prev.categoryId)
+                    : prev.categoryId,
+              }))
+            }
+          />
+          {errors.allocations && (
+            <p className="text-xs text-danger-500">{errors.allocations}</p>
+          )}
+        </div>
+      )}
 
       {/* 6. Dompet */}
       <div

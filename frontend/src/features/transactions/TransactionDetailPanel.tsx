@@ -30,6 +30,8 @@ import { MoneyText } from '@/components/ui/MoneyText'
 import { Sheet } from '@/components/ui/Sheet'
 import { useToast } from '@/components/ui/Toast'
 import { CategoryPickerField } from '@/features/transactions/CategoryPickerField'
+import { SplitAllocationEditor } from '@/features/transactions/SplitAllocationEditor'
+import type { SmartInputAllocation } from '@/features/smart-input/types'
 import {
   mapTransaction,
   type ApiTransaction,
@@ -61,10 +63,14 @@ type TransactionDraft = {
   walletId: number | null
   date: string
   notes: string
+  allocations: SmartInputAllocation[]
 }
 
 type FieldErrors = Partial<
-  Record<'type' | 'amount' | 'categoryId' | 'walletId' | 'date' | 'notes', string>
+  Record<
+    'type' | 'amount' | 'categoryId' | 'walletId' | 'date' | 'notes' | 'allocations',
+    string
+  >
 >
 
 function createDraft(tx: FetchedTransaction): TransactionDraft {
@@ -75,6 +81,11 @@ function createDraft(tx: FetchedTransaction): TransactionDraft {
     walletId: tx.walletId,
     date: tx.date,
     notes: tx.notes ?? '',
+    allocations: (tx.allocations ?? []).map((allocation) => ({
+      categoryId: allocation.categoryId,
+      amount: allocation.amount,
+      description: allocation.description ?? '',
+    })),
   }
 }
 
@@ -112,6 +123,13 @@ function mapServerErrors(errors?: Record<string, string[]>): FieldErrors {
   if (errors.wallet_id?.[0]) mapped.walletId = errors.wallet_id[0]
   if (errors.transaction_date?.[0]) mapped.date = errors.transaction_date[0]
   if (errors.notes?.[0]) mapped.notes = errors.notes[0]
+  if (errors.allocations?.[0]) mapped.allocations = errors.allocations[0]
+  const allocationCategoryError = Object.entries(errors).find(([key]) =>
+    key.startsWith('allocations.'),
+  )
+  if (allocationCategoryError?.[1]?.[0]) {
+    mapped.allocations = allocationCategoryError[1][0]
+  }
   return mapped
 }
 
@@ -212,6 +230,14 @@ export function TransactionDetailPanel({
         categoryId: currentStillValid
           ? prev.categoryId
           : (validCategories[0]?.id ?? null),
+        allocations: prev.allocations.map((allocation) => ({
+          ...allocation,
+          categoryId:
+            allocation.categoryId !== null &&
+            validCategories.some((c) => c.id === allocation.categoryId)
+              ? allocation.categoryId
+              : null,
+        })),
       }
     })
     setFieldErrors((prev) => ({ ...prev, type: undefined, categoryId: undefined }))
@@ -227,7 +253,34 @@ export function TransactionDetailPanel({
     }
 
     const validCats = categories.filter((c) => c.type === d.type)
-    if (d.categoryId == null || !validCats.some((c) => c.id === d.categoryId)) {
+    if (d.allocations.length > 0) {
+      if (d.allocations.length < 2) {
+        errors.allocations = 'Split transaksi memerlukan minimal dua kategori.'
+      } else if (
+        d.allocations.some(
+          (allocation) =>
+            allocation.categoryId === null ||
+            !validCats.some((c) => c.id === allocation.categoryId),
+        )
+      ) {
+        errors.allocations = 'Pilih kategori alokasi yang sesuai jenis transaksi.'
+      } else if (
+        d.allocations.some(
+          (allocation) =>
+            !Number.isInteger(allocation.amount) || allocation.amount <= 0,
+        )
+      ) {
+        errors.allocations = 'Nominal setiap alokasi harus lebih dari Rp 0.'
+      } else if (
+        d.allocations.reduce((sum, allocation) => sum + allocation.amount, 0) !==
+        d.amount
+      ) {
+        errors.allocations = 'Total alokasi harus sama dengan nominal transaksi.'
+      }
+    } else if (
+      d.categoryId == null ||
+      !validCats.some((c) => c.id === d.categoryId)
+    ) {
       errors.categoryId = 'Pilih kategori yang sesuai dengan jenis transaksi.'
     }
 
@@ -279,7 +332,16 @@ export function TransactionDetailPanel({
       ) {
         payload.wallet_id = draft.walletId
       }
-      payload.category_id = draft.categoryId
+      payload.category_id = draft.allocations.length > 0
+        ? (draft.allocations[0]?.categoryId ?? draft.categoryId)
+        : draft.categoryId
+      if (draft.allocations.length > 0) {
+        payload.allocations = draft.allocations.map((allocation) => ({
+          category_id: allocation.categoryId,
+          amount: allocation.amount,
+          description: allocation.description.trim() || null,
+        }))
+      }
 
       const res = await api<{ data: ApiTransaction }>(
         `/transactions/${transaction.id}`,
@@ -519,6 +581,59 @@ export function TransactionDetailPanel({
                 </dd>
               </div>
 
+              {transaction.allocations && transaction.allocations.length > 0 && (
+                <div className="flex flex-col gap-2 py-4">
+                  <dt className="flex items-center gap-2.5 text-xs font-medium text-ink-soft">
+                    <span className="inline-flex size-7 items-center justify-center rounded-lg bg-muted/70 text-ink-soft">
+                      <Tag size={14} strokeWidth={1.85} aria-hidden />
+                    </span>
+                    Rincian alokasi
+                  </dt>
+                  <dd className="rounded-[var(--radius-control)] bg-muted/35 px-3.5 py-3">
+                    <ul className="space-y-2">
+                      {transaction.allocations.map((allocation, index) => {
+                        const allocationCategory =
+                          categories.find((c) => c.id === allocation.categoryId) ??
+                          allocation.category ??
+                          null
+                        return (
+                          <li
+                            key={allocation.id ?? index}
+                            className="flex items-start justify-between gap-3 text-sm"
+                          >
+                            <span className="min-w-0">
+                              <span className="font-medium text-ink">
+                                {allocationCategory?.name ?? 'Kategori'}
+                              </span>
+                              {allocation.description?.trim() && (
+                                <span className="block text-xs text-ink-soft">
+                                  {allocation.description.trim()}
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 font-semibold tabular-nums text-ink">
+                              {formatRupiah(allocation.amount)}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    <p className="mt-2 border-t border-line/60 pt-2 text-xs text-ink-soft">
+                      Total alokasi{' '}
+                      <span className="font-semibold tabular-nums text-ink">
+                        {formatRupiah(
+                          transaction.allocations.reduce(
+                            (sum, allocation) => sum + allocation.amount,
+                            0,
+                          ),
+                        )}
+                      </span>{' '}
+                      • arus kas dihitung satu kali.
+                    </p>
+                  </dd>
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-4 py-3.5">
                 <dt className="flex items-center gap-2.5 text-xs font-medium text-ink-soft">
                   <span className="inline-flex size-7 items-center justify-center rounded-lg bg-muted/70 text-ink-soft">
@@ -626,8 +741,17 @@ export function TransactionDetailPanel({
               type={draft.type}
               categories={categories}
               value={draft.categoryId}
+              label={
+                draft.allocations.length > 0
+                  ? 'Kategori utama (opsional)'
+                  : undefined
+              }
               disabled={saving}
-              error={fieldErrors.categoryId}
+              error={
+                draft.allocations.length === 0
+                  ? fieldErrors.categoryId
+                  : undefined
+              }
               onChange={(categoryId) => {
                 setDraft((prev) => (prev ? { ...prev, categoryId } : prev))
                 setFieldErrors((prev) => ({
@@ -637,6 +761,29 @@ export function TransactionDetailPanel({
                 setSubmitError(null)
               }}
             />
+
+            {draft.allocations.length > 0 && (
+              <SplitAllocationEditor
+                total={draft.amount}
+                type={draft.type}
+                categories={categories}
+                allocations={draft.allocations}
+                disabled={saving}
+                onChange={(allocations) => {
+                  setDraft((prev) => (prev ? { ...prev, allocations } : prev))
+                  setFieldErrors((prev) => ({
+                    ...prev,
+                    allocations: undefined,
+                  }))
+                  setSubmitError(null)
+                }}
+              />
+            )}
+            {fieldErrors.allocations && (
+              <p className="text-sm text-danger-500">
+                {fieldErrors.allocations}
+              </p>
+            )}
 
             {/* Wallet */}
             <div className="flex flex-col gap-1.5">

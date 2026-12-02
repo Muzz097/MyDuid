@@ -6,11 +6,14 @@ use App\Http\Requests\StoreTransactionRequest;
 use App\Http\Requests\UpdateTransactionRequest;
 use App\Http\Resources\TransactionResource;
 use App\Models\Transaction;
+use App\Services\TransactionService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
 class TransactionController extends Controller
 {
+    public function __construct(private TransactionService $transactions) {}
+
     private function find(Request $request, int|string $id, bool $trashed = false): Transaction
     {
         $q = $request->user()->transactions();
@@ -36,7 +39,11 @@ class TransactionController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
-        $q = $request->user()->transactions()->with(['wallet:id,name', 'category:id,name,icon_key']);
+        $q = $request->user()->transactions()->with([
+            'wallet:id,name',
+            'category:id,name,icon_key',
+            'allocations.category:id,name,icon_key',
+        ]);
 
         // ---- Date range -------------------------------------------------------
         if ($d = $request->query('date')) {
@@ -70,13 +77,20 @@ class TransactionController extends Controller
                 array_map('intval', explode(',', $request->query('category_ids'))),
                 fn ($v) => $v > 0
             );
-            if (count($ids) === 1) {
-                $q->where('category_id', reset($ids));
-            } elseif (count($ids) > 1) {
-                $q->whereIn('category_id', $ids);
+            if (count($ids) > 0) {
+                // Include split transactions whose allocations touch any of
+                // the selected categories, not only the parent category.
+                $q->where(function ($sub) use ($ids) {
+                    $sub->whereIn('category_id', $ids)
+                        ->orWhereHas('allocations', fn ($aq) => $aq->whereIn('category_id', $ids));
+                });
             }
         } elseif ($request->filled('category_id')) {
-            $q->where('category_id', $request->query('category_id'));
+            $categoryId = (int) $request->query('category_id');
+            $q->where(function ($sub) use ($categoryId) {
+                $sub->where('category_id', $categoryId)
+                    ->orWhereHas('allocations', fn ($aq) => $aq->where('category_id', $categoryId));
+            });
         }
 
         // ---- Full-text search over notes and related names --------------------
@@ -85,7 +99,11 @@ class TransactionController extends Controller
             $q->where(function ($sub) use ($term) {
                 $sub->where('notes', 'ilike', "%{$term}%")
                     ->orWhereHas('category', fn ($cq) => $cq->where('name', 'ilike', "%{$term}%"))
-                    ->orWhereHas('wallet', fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"));
+                    ->orWhereHas('wallet', fn ($wq) => $wq->where('name', 'ilike', "%{$term}%"))
+                    ->orWhereHas('allocations', function ($aq) use ($term) {
+                        $aq->where('description', 'ilike', "%{$term}%")
+                            ->orWhereHas('category', fn ($cq) => $cq->where('name', 'ilike', "%{$term}%"));
+                    });
             });
         }
 
@@ -98,10 +116,13 @@ class TransactionController extends Controller
 
     public function store(StoreTransactionRequest $request)
     {
-        $tx = $request->user()->transactions()->create($request->validated());
+        $tx = $this->transactions->create($request->user(), $request->validated());
 
-        return (new TransactionResource($tx->load(['wallet:id,name', 'category:id,name,icon_key'])))
-            ->response()->setStatusCode(201);
+        return (new TransactionResource($tx->load([
+            'wallet:id,name',
+            'category:id,name,icon_key',
+            'allocations.category:id,name,icon_key',
+        ])))->response()->setStatusCode(201);
     }
 
     public function show(Request $request, string $transaction)
@@ -109,16 +130,24 @@ class TransactionController extends Controller
         $tx = $this->find($request, $transaction);
         $this->authorize('view', $tx);
 
-        return new TransactionResource($tx->load(['wallet:id,name', 'category:id,name,icon_key']));
+        return new TransactionResource($tx->load([
+            'wallet:id,name',
+            'category:id,name,icon_key',
+            'allocations.category:id,name,icon_key',
+        ]));
     }
 
     public function update(UpdateTransactionRequest $request, string $transaction)
     {
         $tx = $this->find($request, $transaction);
         $this->authorize('update', $tx);
-        $tx->update($request->validated());
+        $this->transactions->update($tx, $request->validated());
 
-        return new TransactionResource($tx->refresh()->load(['wallet:id,name', 'category:id,name,icon_key']));
+        return new TransactionResource($tx->refresh()->load([
+            'wallet:id,name',
+            'category:id,name,icon_key',
+            'allocations.category:id,name,icon_key',
+        ]));
     }
 
     public function destroy(Request $request, string $transaction)
@@ -136,6 +165,10 @@ class TransactionController extends Controller
         $this->authorize('restore', $tx);
         $tx->restore();
 
-        return new TransactionResource($tx->load(['wallet:id,name', 'category:id,name,icon_key']));
+        return new TransactionResource($tx->load([
+            'wallet:id,name',
+            'category:id,name,icon_key',
+            'allocations.category:id,name,icon_key',
+        ]));
     }
 }

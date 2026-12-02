@@ -20,6 +20,7 @@ import type {
   SmartInputStage,
   VoiceProcessingStep,
 } from '@/features/smart-input/types'
+import { useLiveTranscript } from '@/features/smart-input/useLiveTranscript'
 import {
   useVoiceRecorder,
   type VoiceRecorderResult,
@@ -95,16 +96,19 @@ export function VoiceModeFoundation({
     stopRecording,
     cancelRecording,
   } = useVoiceRecorder(isActive)
+  const liveTranscript = useLiveTranscript(isActive)
 
   const [processingStep, setProcessingStep] =
     useState<VoiceProcessingStep>('uploading')
   const [hasRetryableAudio, setHasRetryableAudio] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [fallbackLiveText, setFallbackLiveText] = useState('')
 
   const pendingAudioRef = useRef<VoiceRecorderResult | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
   const stepTimerRef = useRef<number | null>(null)
   const savingGuardRef = useRef(false)
+  const liveScrollRef = useRef<HTMLDivElement | null>(null)
 
   const clearStepTimer = useCallback(() => {
     if (stepTimerRef.current !== null) {
@@ -133,8 +137,16 @@ export function VoiceModeFoundation({
       clearTransientAudio()
       savingGuardRef.current = false
       setSaveError(null)
+      setFallbackLiveText('')
     }
   }, [isActive, abortInFlightRequests, clearTransientAudio])
+
+  // Auto-scroll live transcript container to bottom
+  useEffect(() => {
+    const el = liveScrollRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+  }, [liveTranscript.finalText, liveTranscript.interimText])
 
   useEffect(() => {
     return () => {
@@ -273,6 +285,8 @@ export function VoiceModeFoundation({
 
   async function handleStartRecording() {
     clearTransientAudio()
+    liveTranscript.reset()
+    setFallbackLiveText('')
     setErrorMessage(null)
     setSaveError(null)
     setTranscript(null)
@@ -285,9 +299,12 @@ export function VoiceModeFoundation({
       return
     }
     setStage('capturing')
+    liveTranscript.start()
   }
 
   async function handleFinishRecording() {
+    liveTranscript.stop()
+    setFallbackLiveText(liveTranscript.finalText)
     const result = await stopRecording()
     if (!result) {
       setErrorMessage(
@@ -301,6 +318,8 @@ export function VoiceModeFoundation({
 
   function handleCancelRecording() {
     cancelRecording()
+    liveTranscript.reset()
+    setFallbackLiveText('')
     abortInFlightRequests()
     clearTransientAudio()
     setErrorMessage(null)
@@ -320,8 +339,23 @@ export function VoiceModeFoundation({
     void runParse(state.transcript.transcript)
   }
 
+  function handleUseLiveFallback() {
+    const text = fallbackLiveText.trim()
+    if (!text) return
+    clearTransientAudio()
+    setTranscript({
+      transcript: text,
+      language: 'id',
+      durationSeconds: null,
+      model: 'browser-speech',
+    })
+    void runParse(text)
+  }
+
   function handleRecordAgain() {
     abortInFlightRequests()
+    liveTranscript.reset()
+    setFallbackLiveText('')
     clearTransientAudio()
     savingGuardRef.current = false
     setErrorMessage(null)
@@ -481,6 +515,11 @@ export function VoiceModeFoundation({
                   i-AI menyusun draft dari ucapan Anda. Transaksi hanya tersimpan setelah Anda periksa dan konfirmasi.
                 </span>
               </p>
+              {liveTranscript.supported && (
+                <p className="mt-2 text-[11px] text-ink-soft">
+                  Teks langsung diproses oleh layanan pengenalan suara browser Anda.
+                </p>
+              )}
             </div>
 
             <div className="flex flex-col gap-2 pt-1">
@@ -524,6 +563,56 @@ export function VoiceModeFoundation({
           <p className="mt-1 text-xs text-ink-soft">
             Bicaralah dengan jelas, lalu tekan Selesai saat Anda siap.
           </p>
+
+          {/* Live Transcript Display */}
+          <div className="mt-4 text-left">
+            {liveTranscript.supported ? (
+              <>
+                <div
+                  ref={liveScrollRef}
+                  role="status"
+                  aria-live="polite"
+                  aria-label="Transkrip suara sementara"
+                  className="max-h-28 min-h-[3.5rem] overflow-y-auto rounded-[var(--radius-control)] border border-line bg-card/90 px-3.5 py-2.5 text-sm leading-relaxed"
+                >
+                  {!liveTranscript.finalText && !liveTranscript.interimText ? (
+                    <span className="text-xs text-ink-soft">
+                      {liveTranscript.error
+                        ? `${liveTranscript.error} Rekaman tetap berjalan.`
+                        : 'Mendengarkan...'}
+                    </span>
+                  ) : (
+                    <p className="break-words">
+                      {liveTranscript.finalText && (
+                        <span className="text-ink">
+                          {liveTranscript.finalText}
+                        </span>
+                      )}
+                      {liveTranscript.finalText && liveTranscript.interimText
+                        ? ' '
+                        : ''}
+                      {liveTranscript.interimText && (
+                        <span className="italic text-ink-soft opacity-75">
+                          {liveTranscript.interimText}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </div>
+                <p className="mt-1.5 text-center text-[11px] text-ink-soft">
+                  Teks langsung diproses oleh layanan pengenalan suara browser Anda.
+                </p>
+              </>
+            ) : (
+              <p
+                role="status"
+                aria-live="polite"
+                className="rounded-[var(--radius-control)] border border-line bg-card/80 px-3 py-2 text-center text-xs text-ink-soft"
+              >
+                Transkrip langsung tidak tersedia di browser ini. Rekaman tetap berjalan.
+              </p>
+            )}
+          </div>
 
           <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <Button
@@ -799,6 +888,34 @@ export function VoiceModeFoundation({
               </div>
             </div>
           </div>
+
+          {!state.transcript && fallbackLiveText.trim().length > 0 && (
+            <div className="space-y-2.5 rounded-[var(--radius-card)] border border-line bg-card p-4">
+              <label
+                htmlFor="voice-live-fallback-input"
+                className="block text-xs font-bold uppercase tracking-wide text-ink-soft"
+              >
+                Teks Langsung Tersimpan (Periksa sebelum diproses)
+              </label>
+              <textarea
+                id="voice-live-fallback-input"
+                rows={3}
+                value={fallbackLiveText}
+                onChange={(e) => setFallbackLiveText(e.target.value)}
+                className="w-full rounded-[var(--radius-control)] border border-line bg-muted/40 px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-brand-400"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                fullWidth
+                disabled={!fallbackLiveText.trim()}
+                onClick={handleUseLiveFallback}
+              >
+                Gunakan teks langsung
+              </Button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {hasRetryableAudio ? (

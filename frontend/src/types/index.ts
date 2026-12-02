@@ -65,6 +65,16 @@ export interface Transaction {
   amount: number           // selalu positif
   date: string             // "2026-11-14"
   notes?: string
+  isSplit?: boolean
+  allocations?: TransactionAllocation[]
+}
+
+export interface TransactionAllocation {
+  id?: number
+  categoryId: number
+  amount: number
+  description?: string | null
+  category?: { id: number; name: string; iconKey: string } | null
 }
 
 export interface Budget {

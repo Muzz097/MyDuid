@@ -42,14 +42,23 @@ export type VoiceParsedFieldKey =
   | 'merchant'
   | 'transaction_date'
   | 'amount'
+  | 'tax'
   | 'category_id'
   | 'wallet_id'
+
+export type VoiceLineItemSuggestion = {
+  description: string
+  amount: number
+  confidence: number
+}
 
 export type VoiceParseDraftResponse = {
   transaction_type: TransactionType | null
   merchant: string | null
   transaction_date: string | null
   amount: number | null
+  tax?: number | null
+  line_items?: VoiceLineItemSuggestion[]
   category_id: number | null
   category_name: string | null
   wallet_id: number | null
@@ -83,6 +92,12 @@ export type SmartInputValueSource =
   | 'user'
   | 'missing'
 
+export type SmartInputAllocation = {
+  categoryId: number | null
+  amount: number
+  description: string
+}
+
 export type SmartInputDraft = {
   type: TransactionType | null
   amount: number
@@ -90,6 +105,7 @@ export type SmartInputDraft = {
   notes: string
   categoryId: number | null
   walletId: number | null
+  allocations: SmartInputAllocation[]
   sources: {
     type: SmartInputValueSource
     amount: SmartInputValueSource

@@ -12,12 +12,17 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { useToast } from '@/components/ui/Toast'
 import { useSmartInput } from '@/features/smart-input/SmartInputContext'
-import type { SmartInputDraft, SmartInputStage } from '@/features/smart-input/types'
+import type {
+  SmartInputDraft,
+  SmartInputStage,
+  VoiceLineItemSuggestion,
+} from '@/features/smart-input/types'
 import {
   isDraftValid,
   mapParsedDraftToSmartInputDraft,
 } from '@/features/smart-input/voiceDraftMapper'
 import { parseReceiptImage } from '@/features/smart-input/receiptApi'
+import { InAppReceiptCamera } from '@/features/smart-input/InAppReceiptCamera'
 import { VoiceConfirmationView } from '@/features/smart-input/VoiceConfirmationView'
 import { VoiceDraftForm } from '@/features/smart-input/VoiceDraftForm'
 import { ApiError } from '@/lib/api'
@@ -26,6 +31,7 @@ import { useStore } from '@/lib/store'
 
 type ReceiptModeFoundationProps = {
   stage: SmartInputStage
+  isActive: boolean
   onFallbackManual: () => void
 }
 
@@ -55,18 +61,31 @@ function summaryForDraft(draft: SmartInputDraft): string {
 
 export function ReceiptModeFoundation({
   stage,
+  isActive,
   onFallbackManual,
 }: ReceiptModeFoundationProps) {
   const { state, setStage, setDraft, setErrorMessage } = useSmartInput()
   const { wallets, categories, addTransaction } = useStore()
   const { show } = useToast()
   const uploadInputRef = useRef<HTMLInputElement>(null)
-  const cameraInputRef = useRef<HTMLInputElement>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
   const savingGuardRef = useRef(false)
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false)
   const [selectedImage, setSelectedImage] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [processingStep, setProcessingStep] = useState(0)
+  const [receiptTax, setReceiptTax] = useState<number | null>(null)
+  const [lineItems, setLineItems] = useState<VoiceLineItemSuggestion[]>([])
+
+  useEffect(() => {
+    if (state.stage !== 'processing' && stage !== 'processing') return
+    setProcessingStep(0)
+    const timer = window.setInterval(() => {
+      setProcessingStep((step) => Math.min(step + 1, 2))
+    }, 1200)
+    return () => window.clearInterval(timer)
+  }, [stage, state.stage])
 
   useEffect(() => {
     return () => {
@@ -88,67 +107,76 @@ export function ReceiptModeFoundation({
     setErrorMessage(null)
     setDraft(null)
     setStage('idle')
+    setReceiptTax(null)
+    setLineItems([])
     if (uploadInputRef.current) uploadInputRef.current.value = ''
-    if (cameraInputRef.current) cameraInputRef.current.value = ''
   }, [abortRequest, setDraft, setErrorMessage, setStage])
 
   useEffect(() => () => abortRequest(), [abortRequest])
 
-  function handleSelectImage(file: File | undefined) {
-    if (!file) return
+  useEffect(() => {
+    if (!isActive) setIsCameraScannerOpen(false)
+  }, [isActive])
+
+  function handleSelectImage(file: File | undefined): boolean {
+    if (!file) return false
     setErrorMessage(null)
     setSaveError(null)
     setDraft(null)
+    setReceiptTax(null)
+    setLineItems([])
 
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setSelectedImage(null)
       setPreviewUrl(null)
       setErrorMessage('Format gambar yang didukung: JPG, PNG, dan WebP.')
       setStage('error')
-      return
+      return false
     }
     if (file.size > 15 * 1024 * 1024) {
       setSelectedImage(null)
       setPreviewUrl(null)
       setErrorMessage('Ukuran gambar maksimal 15 MB.')
       setStage('error')
-      return
+      return false
     }
 
     setSelectedImage(file)
     setPreviewUrl(URL.createObjectURL(file))
     setStage('idle')
+    return true
   }
 
-  async function handleReadReceipt() {
-    if (!selectedImage) return
+  async function handleReadReceipt(image: File | null = selectedImage) {
+    if (!image) return
     abortRequest()
     const controller = new AbortController()
     abortControllerRef.current = controller
     setErrorMessage(null)
     setSaveError(null)
     setDraft(null)
+    setReceiptTax(null)
+    setLineItems([])
     setStage('processing')
 
     try {
-      const result = await parseReceiptImage(selectedImage, controller.signal)
+      const result = await parseReceiptImage(image, controller.signal)
       if (controller.signal.aborted) return
 
       const mapped = mapParsedDraftToSmartInputDraft(
         result.draft,
         wallets,
         categories,
+        'receipt',
       )
-      const sources = {
-        type: mapped.sources.type === 'missing' ? 'missing' as const : 'receipt' as const,
-        amount: mapped.sources.amount === 'missing' ? 'missing' as const : 'receipt' as const,
-        date: mapped.sources.date === 'missing' ? 'missing' as const : 'receipt' as const,
-        notes: mapped.sources.notes === 'missing' ? 'missing' as const : 'receipt' as const,
-        categoryId: mapped.sources.categoryId === 'missing' ? 'missing' as const : 'receipt' as const,
-        walletId: mapped.sources.walletId === 'missing' ? 'missing' as const : 'receipt' as const,
-      }
 
-      setDraft({ ...mapped, sources })
+      setDraft(mapped)
+      setReceiptTax(
+        typeof result.draft.tax === 'number' && result.draft.tax > 0
+          ? result.draft.tax
+          : null,
+      )
+      setLineItems(result.draft.line_items ?? [])
       setStage(isDraftValid(mapped) ? 'draft_ready' : 'needs_review')
     } catch (error) {
       if (controller.signal.aborted) return
@@ -165,6 +193,11 @@ export function ReceiptModeFoundation({
     }
   }
 
+  function handleUseCameraPhoto(file: File) {
+    setIsCameraScannerOpen(false)
+    if (handleSelectImage(file)) void handleReadReceipt(file)
+  }
+
   function handleDraftUpdate(
     updater: (prev: SmartInputDraft) => SmartInputDraft,
   ) {
@@ -176,12 +209,17 @@ export function ReceiptModeFoundation({
 
   async function handleConfirmSave() {
     const draft = state.draft
+    const primaryCategoryId =
+      draft?.allocations.length && draft.allocations[0]?.categoryId !== null
+        ? draft.allocations[0].categoryId
+        : draft?.categoryId
     if (
       savingGuardRef.current ||
       !draft ||
       !isDraftValid(draft) ||
       !draft.type ||
-      !draft.categoryId ||
+      primaryCategoryId === null ||
+      primaryCategoryId === undefined ||
       !draft.walletId
     ) {
       return
@@ -194,14 +232,24 @@ export function ReceiptModeFoundation({
     try {
       await addTransaction({
         walletId: draft.walletId,
-        categoryId: draft.categoryId,
+        categoryId: primaryCategoryId,
         type: draft.type,
         amount: draft.amount,
         date: draft.date,
         notes: draft.notes.trim() || undefined,
+        allocations:
+          draft.allocations.length > 0
+            ? draft.allocations.map((allocation) => ({
+                categoryId: allocation.categoryId as number,
+                amount: allocation.amount,
+                description: allocation.description.trim() || null,
+              }))
+            : undefined,
       })
 
-      const selectedCategory = categories.find((category) => category.id === draft.categoryId)
+      const selectedCategory = categories.find(
+        (category) => category.id === primaryCategoryId,
+      )
       const selectedWallet = wallets.find((wallet) => wallet.id === draft.walletId)
       setStage('save_success')
       show({
@@ -271,6 +319,28 @@ export function ReceiptModeFoundation({
                   <p className="text-xs text-ink-soft">Menyusun draft dari merchant, tanggal, total, dan informasi yang terbaca.</p>
                 </div>
               </div>
+              <ol className="space-y-2">
+                {['Mengunggah dan menyiapkan gambar', 'Membaca merchant, tanggal, dan total', 'Menyusun draft untuk diperiksa'].map(
+                  (label, index) => {
+                    const done = index < processingStep
+                    const active = index === processingStep
+                    return (
+                      <li key={label} className="flex items-center gap-2.5 text-xs">
+                        {done ? (
+                          <CheckCircle2 size={16} className="shrink-0 text-income-600 dark:text-income-400" aria-hidden />
+                        ) : active ? (
+                          <Loader2 className="motion-safe:animate-spin motion-reduce:animate-none shrink-0 text-brand-600 dark:text-brand-400" size={16} aria-hidden />
+                        ) : (
+                          <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-line text-[10px] text-ink-soft">
+                            {index + 1}
+                          </span>
+                        )}
+                        <span className={done || active ? 'text-ink' : 'text-ink-soft'}>{label}</span>
+                      </li>
+                    )
+                  },
+                )}
+              </ol>
               <Button variant="outline" size="md" fullWidth onClick={resetReceipt}>
                 Batalkan
               </Button>
@@ -286,27 +356,20 @@ export function ReceiptModeFoundation({
               </p>
 
               <input
-                ref={cameraInputRef}
-                className="sr-only"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                capture="environment"
-                aria-label="Ambil foto struk"
-                onChange={(event) => handleSelectImage(event.currentTarget.files?.[0])}
-              />
-              <input
                 ref={uploadInputRef}
                 className="sr-only"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 aria-label="Unggah gambar struk"
-                onChange={(event) => handleSelectImage(event.currentTarget.files?.[0])}
+                onChange={(event) => {
+                  handleSelectImage(event.currentTarget.files?.[0])
+                }}
               />
               <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Button
                   variant="outline"
                   size="md"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={() => setIsCameraScannerOpen(true)}
                   leftIcon={<Camera size={16} aria-hidden />}
                 >
                   Ambil Foto
@@ -381,6 +444,9 @@ export function ReceiptModeFoundation({
           draft={state.draft}
           wallets={wallets}
           categories={categories}
+          enableSplit
+          itemSuggestions={lineItems}
+          taxAmount={receiptTax}
           onChangeDraft={handleDraftUpdate}
           onContinueConfirm={() => {
             setSaveError(null)
@@ -414,6 +480,16 @@ export function ReceiptModeFoundation({
             Pindai Struk Lain
           </Button>
         </div>
+      )}
+      {isCameraScannerOpen && (
+        <InAppReceiptCamera
+          onClose={() => setIsCameraScannerOpen(false)}
+          onUsePhoto={handleUseCameraPhoto}
+          onUpload={() => {
+            setIsCameraScannerOpen(false)
+            uploadInputRef.current?.click()
+          }}
+        />
       )}
     </div>
   )

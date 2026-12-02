@@ -19,24 +19,51 @@ class BudgetProgressService
 
         foreach ($budgets as $b) {
             $start = Carbon::create((int) $b->year, (int) $b->month, 1);
+            $range = [
+                $start->toDateString(),
+                $start->copy()->endOfMonth()->toDateString(),
+            ];
 
-            $q = DB::table('transactions')
-                ->where('user_id', $b->user_id)
-                ->where('type', 'expense')
-                ->whereNull('deleted_at')
-                ->whereBetween('transaction_date', [
-                    $start->toDateString(),
-                    $start->copy()->endOfMonth()->toDateString(),
-                ]);
+            $base = DB::table('transactions')
+                ->where('transactions.user_id', $b->user_id)
+                ->where('transactions.type', 'expense')
+                ->whereNull('transactions.deleted_at')
+                ->whereBetween('transactions.transaction_date', $range);
 
-            if ($b->category_id !== null) {
-                $q->where('category_id', $b->category_id);
-            }
             if ($b->wallet_id !== null) {
-                $q->where('wallet_id', $b->wallet_id);
+                $base->where('transactions.wallet_id', $b->wallet_id);
             }
 
-            $result[$b->id] = (int) $q->sum('amount');
+            if ($b->category_id === null) {
+                // Overall or wallet-only budget: the parent transaction amount
+                // is the single cash movement, so allocations must not be added.
+                $result[$b->id] = (int) $base->sum('transactions.amount');
+
+                continue;
+            }
+
+            $normal = (clone $base)
+                ->where('transactions.category_id', $b->category_id)
+                ->whereNotExists(function ($sub) {
+                    $sub->select(DB::raw(1))
+                        ->from('transaction_allocations')
+                        ->whereColumn('transaction_allocations.transaction_id', 'transactions.id');
+                })
+                ->sum('transactions.amount');
+
+            $split = DB::table('transaction_allocations')
+                ->join('transactions', 'transactions.id', '=', 'transaction_allocations.transaction_id')
+                ->where('transactions.user_id', $b->user_id)
+                ->where('transactions.type', 'expense')
+                ->whereNull('transactions.deleted_at')
+                ->whereBetween('transactions.transaction_date', $range)
+                ->where('transaction_allocations.category_id', $b->category_id);
+
+            if ($b->wallet_id !== null) {
+                $split->where('transactions.wallet_id', $b->wallet_id);
+            }
+
+            $result[$b->id] = (int) $normal + (int) $split->sum('transaction_allocations.amount');
         }
 
         return $result;

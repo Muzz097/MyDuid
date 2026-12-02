@@ -117,6 +117,7 @@ export function SmartInputPanel() {
             {state.open && (
               <ReceiptModeFoundation
                 stage={state.stage}
+                isActive={state.open && state.mode === 'receipt'}
                 onFallbackManual={handleFallbackManual}
               />
             )}

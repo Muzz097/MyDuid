@@ -57,6 +57,15 @@
   }
 }
 
+.receipt-scanner-line {
+  animation: receipt-scan-line 2.8s ease-in-out infinite;
+}
+
+@keyframes receipt-scan-line {
+  0%, 100% { top: 0.5rem; }
+  50% { top: calc(100% - 0.5rem); }
+}
+
 @theme inline {
   --color-brand-50: var(--brand-50);
   --color-brand-100: var(--brand-100);

@@ -42,6 +42,14 @@ type ApiCategory = {
   is_active?: boolean
 }
 
+type ApiTransactionAllocation = {
+  id?: number
+  category_id: number
+  amount: number
+  description?: string | null
+  category?: { id: number; name: string; icon_key: string } | null
+}
+
 type ApiTransaction = {
   id: number
   wallet_id: number
@@ -50,6 +58,8 @@ type ApiTransaction = {
   amount: number
   transaction_date: string
   notes: string | null
+  is_split?: boolean
+  allocations?: ApiTransactionAllocation[]
 }
 
 export type NewTransactionInput = Omit<Transaction, 'id'>
@@ -103,6 +113,20 @@ function mapTransaction(t: ApiTransaction): Transaction {
     amount: t.amount,
     date: t.transaction_date,
     notes: t.notes ?? undefined,
+    isSplit: t.is_split ?? false,
+    allocations: t.allocations?.map((allocation) => ({
+      id: allocation.id,
+      categoryId: allocation.category_id,
+      amount: allocation.amount,
+      description: allocation.description ?? null,
+      category: allocation.category
+        ? {
+            id: allocation.category.id,
+            name: allocation.category.name,
+            iconKey: allocation.category.icon_key,
+          }
+        : null,
+    })),
   }
 }
 
@@ -173,6 +197,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           amount: data.amount,
           transaction_date: data.date,
           notes: data.notes ?? null,
+          allocations:
+            data.allocations && data.allocations.length > 0
+              ? data.allocations.map((allocation) => ({
+                  category_id: allocation.categoryId,
+                  amount: allocation.amount,
+                  description: allocation.description ?? null,
+                }))
+              : undefined,
         }),
       })
       const tx = mapTransaction(res.data)

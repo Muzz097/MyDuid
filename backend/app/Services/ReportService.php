@@ -388,20 +388,14 @@ class ReportService
         $range = [$from->toDateString(), $to->toDateString()];
         $reasons = [];
 
-        $topCategory = DB::table('transactions')
-            ->join('categories', function ($j) {
-                $j->on('categories.id', '=', 'transactions.category_id')
-                    ->on('categories.user_id', '=', 'transactions.user_id');
-            })
-            ->where('transactions.user_id', $user->id)
-            ->where('transactions.type', 'expense')
-            ->whereNull('transactions.deleted_at')
-            ->whereBetween('transactions.transaction_date', $range)
-            ->groupBy('categories.id', 'categories.name')
-            ->orderByDesc(DB::raw('SUM(transactions.amount)'))
-            ->orderBy('categories.id')
-            ->selectRaw('categories.id AS category_id, categories.name, SUM(transactions.amount) AS amount')
+        $topCategoryRow = $this->categoryTotals($user, $from, $to, 'expense')
+            ->sort(fn ($a, $b) => [$b['amount'], $a['category_id']] <=> [$a['amount'], $b['category_id']])
             ->first();
+        $topCategory = $topCategoryRow === null ? null : (object) [
+            'category_id' => $topCategoryRow['category_id'],
+            'name' => $topCategoryRow['name'],
+            'amount' => $topCategoryRow['amount'],
+        ];
 
         $busiestDay = DB::table('transactions')
             ->where('user_id', $user->id)
@@ -503,7 +497,11 @@ class ReportService
 
     private function categoryTotals(User $user, Carbon $from, Carbon $to, string $type)
     {
-        return DB::table('transactions')
+        $range = [$from->toDateString(), $to->toDateString()];
+
+        // Regular transactions are aggregated by their parent category and
+        // excluded from the allocation query to avoid double counting.
+        $normal = DB::table('transactions')
             ->join('categories', function ($j) {
                 $j->on('categories.id', '=', 'transactions.category_id')
                     ->on('categories.user_id', '=', 'transactions.user_id');
@@ -511,17 +509,46 @@ class ReportService
             ->where('transactions.user_id', $user->id)
             ->where('transactions.type', $type)
             ->whereNull('transactions.deleted_at')
-            ->whereBetween('transactions.transaction_date', [$from->toDateString(), $to->toDateString()])
+            ->whereBetween('transactions.transaction_date', $range)
+            ->whereNotExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('transaction_allocations')
+                    ->whereColumn('transaction_allocations.transaction_id', 'transactions.id');
+            })
             ->groupBy('categories.id', 'categories.name', 'categories.icon_key')
             ->selectRaw('categories.id AS category_id, categories.name, categories.icon_key, SUM(transactions.amount) AS amount, COUNT(*) AS tx_count')
-            ->get()
-            ->map(fn ($r) => [
-                'category_id' => (int) $r->category_id,
-                'name' => $r->name,
-                'icon_key' => $r->icon_key,
-                'amount' => (int) $r->amount,
-                'count' => (int) $r->tx_count,
-            ]);
+            ->get();
+
+        // Split transactions are aggregated per allocation category. Each
+        // parent transaction is still counted once in cash-flow and balances.
+        $split = DB::table('transaction_allocations')
+            ->join('transactions', 'transactions.id', '=', 'transaction_allocations.transaction_id')
+            ->join('categories', function ($j) {
+                $j->on('categories.id', '=', 'transaction_allocations.category_id')
+                    ->on('categories.user_id', '=', 'transaction_allocations.user_id');
+            })
+            ->where('transactions.user_id', $user->id)
+            ->where('transactions.type', $type)
+            ->whereNull('transactions.deleted_at')
+            ->whereBetween('transactions.transaction_date', $range)
+            ->groupBy('categories.id', 'categories.name', 'categories.icon_key')
+            ->selectRaw('categories.id AS category_id, categories.name, categories.icon_key, SUM(transaction_allocations.amount) AS amount, COUNT(DISTINCT transactions.id) AS tx_count')
+            ->get();
+
+        return $normal->concat($split)
+            ->groupBy('category_id')
+            ->map(function ($rows) {
+                $first = $rows->first();
+
+                return [
+                    'category_id' => (int) $first->category_id,
+                    'name' => $first->name,
+                    'icon_key' => $first->icon_key,
+                    'amount' => (int) $rows->sum('amount'),
+                    'count' => (int) $rows->sum('tx_count'),
+                ];
+            })
+            ->values();
     }
 
     private function percentChange(int $current, int $previous): ?int

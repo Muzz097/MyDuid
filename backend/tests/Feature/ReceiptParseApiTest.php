@@ -31,6 +31,9 @@ function receiptAiResponse(array $overrides = []): array
         'transaction_date_confidence' => 0.9,
         'amount_text' => 'Rp 25.000',
         'amount_confidence' => 0.95,
+        'tax_text' => null,
+        'tax_confidence' => 0,
+        'line_items' => [],
         'category_id' => null,
         'category_confidence' => 0,
         'wallet_id' => null,
@@ -210,6 +213,47 @@ it('mengembalikan error aman untuk model tidak tersedia dan kuota habis', functi
         503,
     ],
 ]);
+
+it('mengekstrak pajak dan rincian item hanya saat terbaca jelas', function () {
+    $user = User::factory()->create();
+    fakeReceiptGemini(receiptAiResponse([
+        'tax_text' => 'Ppn Rp 2.500',
+        'tax_confidence' => 0.9,
+        'line_items' => [
+            ['description' => 'Kopi Susu', 'amount_text' => 'Rp 18.000', 'amount_confidence' => 0.9],
+            ['description' => 'Roti Bakar', 'amount_text' => 'Rp 7.000', 'amount_confidence' => 0.85],
+            ['description' => 'Tak Terbaca', 'amount_text' => 'Rp 99.000', 'amount_confidence' => 0.3],
+        ],
+    ]));
+
+    $this->actingAs($user)->post('/api/smart-input/receipt/parse', [
+        'image' => receiptImageUpload(),
+    ], ['Accept' => 'application/json'])
+        ->assertOk()
+        ->assertJsonPath('data.draft.tax', 2500)
+        ->assertJsonPath('data.draft.field_status.tax.source', 'explicit')
+        ->assertJsonCount(2, 'data.draft.line_items')
+        ->assertJsonPath('data.draft.line_items.0.description', 'Kopi Susu')
+        ->assertJsonPath('data.draft.line_items.0.amount', 18000)
+        ->assertJsonPath('data.draft.line_items.1.amount', 7000);
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('mengabaikan pajak dengan keyakinan rendah', function () {
+    $user = User::factory()->create();
+    fakeReceiptGemini(receiptAiResponse([
+        'tax_text' => 'Pajak Rp 2.500',
+        'tax_confidence' => 0.4,
+    ]));
+
+    $this->actingAs($user)->post('/api/smart-input/receipt/parse', [
+        'image' => receiptImageUpload(),
+    ], ['Accept' => 'application/json'])
+        ->assertOk()
+        ->assertJsonPath('data.draft.tax', null)
+        ->assertJsonPath('data.draft.field_status.tax.source', 'missing');
+});
 
 it('mengembalikan 503 tanpa memanggil provider jika Gemini belum dikonfigurasi', function () {
     config(['services.gemini.api_key' => null]);

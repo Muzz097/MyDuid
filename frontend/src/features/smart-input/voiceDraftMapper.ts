@@ -6,8 +6,11 @@ import type {
 } from '@/features/smart-input/types'
 import type { Category, Wallet } from '@/types'
 
-function mapSource(source: VoiceBackendSource): SmartInputValueSource {
-  if (source === 'explicit') return 'voice'
+function mapSource(
+  source: VoiceBackendSource,
+  explicitSource: SmartInputValueSource,
+): SmartInputValueSource {
+  if (source === 'explicit') return explicitSource
   if (source === 'inferred') return 'ai_suggestion'
   return 'missing'
 }
@@ -16,6 +19,7 @@ export function mapParsedDraftToSmartInputDraft(
   parsed: VoiceParseDraftResponse,
   wallets: Wallet[],
   categories: Category[],
+  explicitSource: SmartInputValueSource = 'voice',
 ): SmartInputDraft {
   const activeWallets = wallets.filter((w) => w.isActive !== false)
   const activeCategories = categories.filter((c) => c.isActive !== false)
@@ -56,23 +60,24 @@ export function mapParsedDraftToSmartInputDraft(
     notes: parsed.merchant ?? '',
     categoryId: validCategory?.id ?? null,
     walletId: validWallet?.id ?? null,
+    allocations: [],
     sources: {
       type: resolvedType
-        ? mapSource(parsed.field_status.transaction_type.source)
+        ? mapSource(parsed.field_status.transaction_type.source, explicitSource)
         : 'missing',
       amount:
-        amount > 0 ? mapSource(parsed.field_status.amount.source) : 'missing',
+        amount > 0 ? mapSource(parsed.field_status.amount.source, explicitSource) : 'missing',
       date: parsed.transaction_date
-        ? mapSource(parsed.field_status.transaction_date.source)
+        ? mapSource(parsed.field_status.transaction_date.source, explicitSource)
         : 'missing',
       notes: parsed.merchant
-        ? mapSource(parsed.field_status.merchant.source)
+        ? mapSource(parsed.field_status.merchant.source, explicitSource)
         : 'missing',
       categoryId: validCategory
-        ? mapSource(parsed.field_status.category_id.source)
+        ? mapSource(parsed.field_status.category_id.source, explicitSource)
         : 'missing',
       walletId: validWallet
-        ? mapSource(parsed.field_status.wallet_id.source)
+        ? mapSource(parsed.field_status.wallet_id.source, explicitSource)
         : 'missing',
     },
     confidence: {
@@ -103,6 +108,23 @@ export type DraftFieldErrors = {
   date?: string
   categoryId?: string
   walletId?: string
+  allocations?: string
+}
+
+export function splitAllocationTotal(draft: SmartInputDraft): number {
+  return draft.allocations.reduce((sum, allocation) => sum + allocation.amount, 0)
+}
+
+export function isSplitDraftValid(draft: SmartInputDraft): boolean {
+  if (draft.allocations.length === 0) return true
+  if (draft.allocations.length < 2) return false
+  if (draft.allocations.some((allocation) => allocation.categoryId === null)) {
+    return false
+  }
+  if (draft.allocations.some((allocation) => !Number.isInteger(allocation.amount) || allocation.amount <= 0)) {
+    return false
+  }
+  return splitAllocationTotal(draft) === draft.amount
 }
 
 export function validateSmartInputDraft(
@@ -118,7 +140,22 @@ export function validateSmartInputDraft(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) {
     errors.date = 'Pilih tanggal transaksi.'
   }
-  if (draft.categoryId === null) {
+  if (draft.allocations.length > 0) {
+    if (draft.allocations.length < 2) {
+      errors.allocations = 'Split transaksi memerlukan minimal dua kategori.'
+    } else if (draft.allocations.some((allocation) => allocation.categoryId === null)) {
+      errors.allocations = 'Lengkapi kategori pada setiap alokasi.'
+    } else if (
+      draft.allocations.some(
+        (allocation) => !Number.isInteger(allocation.amount) || allocation.amount <= 0,
+      )
+    ) {
+      errors.allocations = 'Nominal setiap alokasi harus lebih dari Rp0.'
+    } else if (splitAllocationTotal(draft) !== draft.amount) {
+      errors.allocations = 'Total alokasi harus sama dengan nominal transaksi.'
+    }
+  }
+  if (draft.categoryId === null && draft.allocations.length === 0) {
     errors.categoryId = 'Pilih kategori transaksi.'
   }
   if (draft.walletId === null) {

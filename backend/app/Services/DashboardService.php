@@ -88,7 +88,7 @@ class DashboardService
      */
     private function byCategory(User $user, string $type, array $range): array
     {
-        return DB::table('transactions')
+        $normal = DB::table('transactions')
             ->join('categories', function ($j) {
                 $j->on('categories.id', '=', 'transactions.category_id')
                     ->on('categories.user_id', '=', 'transactions.user_id');
@@ -97,14 +97,43 @@ class DashboardService
             ->where('transactions.type', $type)
             ->whereNull('transactions.deleted_at')
             ->whereBetween('transactions.transaction_date', $range)
+            ->whereNotExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('transaction_allocations')
+                    ->whereColumn('transaction_allocations.transaction_id', 'transactions.id');
+            })
             ->groupBy('categories.id', 'categories.name', 'categories.icon_key')
-            ->orderByDesc(DB::raw('SUM(transactions.amount)'))
-            ->orderBy('categories.id')
             ->selectRaw('categories.id, categories.name, categories.icon_key, SUM(transactions.amount) AS amount')
-            ->get()
-            ->map(fn ($r) => [
-                'category_id' => (int) $r->id, 'name' => $r->name,
-                'icon_key' => $r->icon_key, 'amount' => (int) $r->amount,
-            ])->all();
+            ->get();
+
+        $split = DB::table('transaction_allocations')
+            ->join('transactions', 'transactions.id', '=', 'transaction_allocations.transaction_id')
+            ->join('categories', function ($j) {
+                $j->on('categories.id', '=', 'transaction_allocations.category_id')
+                    ->on('categories.user_id', '=', 'transaction_allocations.user_id');
+            })
+            ->where('transactions.user_id', $user->id)
+            ->where('transactions.type', $type)
+            ->whereNull('transactions.deleted_at')
+            ->whereBetween('transactions.transaction_date', $range)
+            ->groupBy('categories.id', 'categories.name', 'categories.icon_key')
+            ->selectRaw('categories.id, categories.name, categories.icon_key, SUM(transaction_allocations.amount) AS amount')
+            ->get();
+
+        return $normal->concat($split)
+            ->groupBy('id')
+            ->map(function ($rows) {
+                $first = $rows->first();
+
+                return [
+                    'category_id' => (int) $first->id,
+                    'name' => $first->name,
+                    'icon_key' => $first->icon_key,
+                    'amount' => (int) $rows->sum('amount'),
+                ];
+            })
+            ->sort(fn ($a, $b) => [$b['amount'], $a['category_id']] <=> [$a['amount'], $b['category_id']])
+            ->values()
+            ->all();
     }
 }

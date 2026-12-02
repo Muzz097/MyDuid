@@ -21,6 +21,14 @@ class TransactionResource extends JsonResource
             'category' => $this->whenLoaded('category', fn () => [
                 'id' => $this->category->id, 'name' => $this->category->name, 'icon_key' => $this->category->icon_key,
             ]),
+            'is_split' => $this->whenLoaded(
+                'allocations',
+                fn () => $this->allocations->isNotEmpty(),
+                false,
+            ),
+            'allocations' => TransactionAllocationResource::collection(
+                $this->whenLoaded('allocations'),
+            ),
         ];
     }
 }

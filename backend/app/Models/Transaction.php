@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 #[Fillable(['wallet_id', 'category_id', 'transaction_date', 'amount', 'type', 'notes'])]
@@ -50,5 +51,17 @@ class Transaction extends Model
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
+    }
+
+    /**
+     * Alokasi kategori untuk transaksi split.
+     *
+     * Transaksi biasa tidak memiliki alokasi. Total seluruh alokasi selalu
+     * sama dengan nominal transaksi induk sehingga arus kas tetap dihitung
+     * satu kali.
+     */
+    public function allocations(): HasMany
+    {
+        return $this->hasMany(TransactionAllocation::class);
     }
 }
