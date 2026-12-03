@@ -149,6 +149,15 @@ export function VoiceModeFoundation({
   }, [liveTranscript.finalText, liveTranscript.interimText])
 
   useEffect(() => {
+    if (state.stage !== 'capturing' && !isRecording) return
+    const combined = [
+      liveTranscript.finalText,
+      liveTranscript.interimText,
+    ].filter(Boolean).join(' ').trim()
+    if (combined) setFallbackLiveText(combined)
+  }, [state.stage, isRecording, liveTranscript.finalText, liveTranscript.interimText])
+
+  useEffect(() => {
     return () => {
       abortInFlightRequests()
       pendingAudioRef.current = null
@@ -303,9 +312,28 @@ export function VoiceModeFoundation({
   }
 
   async function handleFinishRecording() {
-    liveTranscript.stop()
-    setFallbackLiveText(liveTranscript.finalText)
-    const result = await stopRecording()
+    setStage('processing')
+    const [result, liveText] = await Promise.all([
+      stopRecording(),
+      liveTranscript.stop(),
+    ])
+    const finalLiveText =
+      fallbackLiveText.trim() ||
+      liveText.trim() ||
+      liveTranscript.finalText.trim()
+    setFallbackLiveText(finalLiveText)
+
+    if (finalLiveText) {
+      clearTransientAudio()
+      setTranscript({
+        transcript: finalLiveText,
+        language: 'id',
+        durationSeconds: null,
+        model: 'browser-speech',
+      })
+      await runParse(finalLiveText)
+      return
+    }
     if (!result) {
       setErrorMessage(
         'Rekaman suara kosong atau gagal disimpan. Silakan coba rekam ulang.',
@@ -570,34 +598,23 @@ export function VoiceModeFoundation({
               <>
                 <div
                   ref={liveScrollRef}
-                  role="status"
-                  aria-live="polite"
-                  aria-label="Transkrip suara sementara"
                   className="max-h-28 min-h-[3.5rem] overflow-y-auto rounded-[var(--radius-control)] border border-line bg-card/90 px-3.5 py-2.5 text-sm leading-relaxed"
                 >
-                  {!liveTranscript.finalText && !liveTranscript.interimText ? (
-                    <span className="text-xs text-ink-soft">
-                      {liveTranscript.error
+                  <label htmlFor="voice-live-edit" className="sr-only">
+                    Edit teks transkrip langsung sebelum diproses
+                  </label>
+                  <textarea
+                    id="voice-live-edit"
+                    rows={3}
+                    value={fallbackLiveText}
+                    onChange={(event) => setFallbackLiveText(event.target.value)}
+                    placeholder={
+                      liveTranscript.error
                         ? `${liveTranscript.error} Rekaman tetap berjalan.`
-                        : 'Mendengarkan...'}
-                    </span>
-                  ) : (
-                    <p className="break-words">
-                      {liveTranscript.finalText && (
-                        <span className="text-ink">
-                          {liveTranscript.finalText}
-                        </span>
-                      )}
-                      {liveTranscript.finalText && liveTranscript.interimText
-                        ? ' '
-                        : ''}
-                      {liveTranscript.interimText && (
-                        <span className="italic text-ink-soft opacity-75">
-                          {liveTranscript.interimText}
-                        </span>
-                      )}
-                    </p>
-                  )}
+                        : 'Teks ucapan langsung akan tampil di sini...'
+                    }
+                    className="min-h-16 w-full resize-none bg-transparent text-sm leading-relaxed text-ink outline-none"
+                  />
                 </div>
                 <p className="mt-1.5 text-center text-[11px] text-ink-soft">
                   Teks langsung diproses oleh layanan pengenalan suara browser Anda.

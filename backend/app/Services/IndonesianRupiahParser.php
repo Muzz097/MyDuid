@@ -12,6 +12,9 @@ class IndonesianRupiahParser
     public function parse(string $transcript): ?int
     {
         $text = mb_strtolower($transcript);
+        if (preg_match('/\b(?:sekitar|kira-kira|kurang lebih|lebih kurang)\b/u', $text) === 1) {
+            return null;
+        }
         if (preg_match('/\b(?:ribu|rebu|juta|miliar|milyar)\s+setengah\b/u', $text) === 1) {
             return null;
         }

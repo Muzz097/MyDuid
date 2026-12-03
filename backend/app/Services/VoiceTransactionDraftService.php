@@ -261,6 +261,9 @@ class VoiceTransactionDraftService
     {
         $typeConfidence = $this->confidence($data['transaction_type_confidence']);
         $type = $typeConfidence >= 0.65 ? $data['transaction_type'] : null;
+        if ($type !== null) {
+            $type = $this->resolveExplicitType($transcript, $type);
+        }
         $typeSource = $type === null
             ? 'missing'
             : ($data['transaction_type_source'] === 'explicit' ? 'explicit' : 'inferred');
@@ -268,6 +271,13 @@ class VoiceTransactionDraftService
         $merchantConfidence = $this->confidence($data['merchant_confidence']);
         $merchant = $this->cleanText($data['merchant'], 120);
         if ($merchantConfidence < 0.5) {
+            $merchant = null;
+        }
+        $matchedWalletNames = $wallets
+            ->filter(fn (Wallet $wallet) => $this->walletNameIsMentioned($transcript, $wallet->name))
+            ->pluck('name')
+            ->map(fn (string $name) => mb_strtolower(trim($name)));
+        if ($merchant !== null && $matchedWalletNames->contains(fn (string $name) => mb_strtolower($merchant) === $name)) {
             $merchant = null;
         }
         $merchantSource = $merchant === null
@@ -389,7 +399,7 @@ class VoiceTransactionDraftService
         }
 
         if (! $this->containsDateReference($transcript)) {
-            return [Carbon::now('Asia/Jakarta')->toDateString(), 'inferred', 0.7];
+            return [null, 'missing', 0];
         }
 
         if (! $this->containsDateExpression($transcript)
@@ -495,6 +505,19 @@ class VoiceTransactionDraftService
                 array_filter($walletWords, fn (string $word) => mb_strlen($word) >= 3),
                 $transcriptWords,
             ) !== [];
+    }
+
+    private function resolveExplicitType(string $transcript, string $suggestedType): ?string
+    {
+        $text = mb_strtolower($transcript);
+        $income = preg_match('/\b(?:menerima|terima|gaji|bonus|refund|pengembalian|pemasukan|transfer masuk)\b/u', $text) === 1;
+        $expense = preg_match('/\b(?:beli|membeli|bayar|membayar|makan|kopi|minum|belanja|jajan|bensin|parkir|pakai|transfer keluar|transfer)\b/u', $text) === 1;
+
+        if ($income === $expense) {
+            return null;
+        }
+
+        return $income ? 'income' : 'expense';
     }
 
     /**

@@ -23,17 +23,26 @@ export async function csrf() {
 export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   const isFormData = init.body instanceof FormData
-  const res = await fetch(`${BASE}/api${path}`, {
-    ...init,
-    method,
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-      ...(!isFormData && init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(method !== 'GET' ? { 'X-XSRF-TOKEN': xsrf() } : {}),
-      ...init.headers,
-    },
-  })
+  let res: Response
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      ...init,
+      method,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(!isFormData && init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(method !== 'GET' ? { 'X-XSRF-TOKEN': xsrf() } : {}),
+        ...init.headers,
+      },
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new ApiError(
+      0,
+      'Koneksi internet gagal atau server tidak dapat dijangkau. Periksa koneksi Anda lalu coba lagi.',
+    )
+  }
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiError(res.status, body.message ?? 'Terjadi kesalahan', body.errors)

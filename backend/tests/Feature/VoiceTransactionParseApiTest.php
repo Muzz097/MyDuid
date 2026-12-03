@@ -161,7 +161,7 @@ it('menghitung tanggal kemarin menurut timezone Asia Jakarta', function () {
         ->assertJsonPath('data.draft.field_status.transaction_date.source', 'explicit');
 });
 
-it('mengisi tanggal hari ini sebagai inferred dengan confidence 0.7 bila tanggal tidak disebut', function () {
+it('mengembalikan tanggal kosong bila tanggal tidak disebut', function () {
     $user = User::factory()->create();
     fakeVoiceParseProvider(voiceParseAiResponse());
 
@@ -170,9 +170,9 @@ it('mengisi tanggal hari ini sebagai inferred dengan confidence 0.7 bila tanggal
     ]);
 
     $response->assertOk()
-        ->assertJsonPath('data.draft.transaction_date', Carbon::now('Asia/Jakarta')->toDateString())
-        ->assertJsonPath('data.draft.field_status.transaction_date.source', 'inferred')
-        ->assertJsonPath('data.draft.field_status.transaction_date.confidence', 0.7);
+        ->assertJsonPath('data.draft.transaction_date', null)
+        ->assertJsonPath('data.draft.field_status.transaction_date.source', 'missing')
+        ->assertJsonPath('data.draft.field_status.transaction_date.confidence', 0);
 });
 
 it('menggunakan tanggal absolut yang disebut dan divalidasi model', function () {
@@ -292,6 +292,45 @@ it('mengembalikan draft parsial dan pertanyaan saat nominal tidak jelas atau inf
     $this->assertSame(25000, $parser->parse('Bayar 25k'));
     $this->assertSame(150000, $parser->parse('Bayar seratus lima puluh ribu'));
     $this->assertSame(null, $parser->parse('Bayar dua juta setengah'));
+});
+
+it('tidak menebak jenis transaksi saat konteks tidak cukup', function () {
+    $user = User::factory()->create();
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_type' => 'expense',
+        'transaction_type_source' => 'inferred',
+        'transaction_type_confidence' => 0.99,
+    ]));
+
+    $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Tadi ada transaksi dua puluh ribu',
+    ])->assertOk()
+        ->assertJsonPath('data.draft.transaction_type', null)
+        ->assertJsonPath('data.draft.field_status.transaction_type.source', 'missing');
+});
+
+it('membaca transfer sebagai pengeluaran dan tidak mencampur nama dompet dengan merchant', function () {
+    $user = User::factory()->create();
+    $jago = voiceParseWallet($user, 'Jago');
+    $bca = voiceParseWallet($user, 'BCA');
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'merchant' => 'Jago',
+        'merchant_source' => 'explicit',
+        'merchant_confidence' => 0.95,
+        'wallet_id' => $jago->id,
+        'wallet_confidence' => 0.99,
+    ]));
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Transfer seratus ribu dari Jago ke BCA',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.draft.transaction_type', 'expense')
+        ->assertJsonPath('data.draft.amount', 100000)
+        ->assertJsonPath('data.draft.merchant', null)
+        ->assertJsonPath('data.draft.wallet_id', $jago->id)
+        ->assertJsonPath('data.draft.wallet_name', 'Jago');
 });
 
 it('menolak respons provider yang bukan JSON dengan error aman', function () {

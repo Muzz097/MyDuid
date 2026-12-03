@@ -78,6 +78,8 @@ export function useLiveTranscript(active: boolean) {
   const shouldContinueRef = useRef(false)
   const finalTextRef = useRef('')
   const restartTimerRef = useRef<number | null>(null)
+  const stopResolveRef = useRef<((text: string) => void) | null>(null)
+  const stopTimerRef = useRef<number | null>(null)
 
   const clearRestartTimer = useCallback(() => {
     if (restartTimerRef.current !== null) {
@@ -86,8 +88,16 @@ export function useLiveTranscript(active: boolean) {
     }
   }, [])
 
+  const clearStopTimer = useCallback(() => {
+    if (stopTimerRef.current !== null) {
+      window.clearTimeout(stopTimerRef.current)
+      stopTimerRef.current = null
+    }
+  }, [])
+
   const detachAndAbort = useCallback(() => {
     clearRestartTimer()
+    clearStopTimer()
     const recognition = recognitionRef.current
     recognitionRef.current = null
     if (recognition) {
@@ -100,7 +110,11 @@ export function useLiveTranscript(active: boolean) {
         // Ignore abort errors during cleanup
       }
     }
-  }, [clearRestartTimer])
+    if (stopResolveRef.current) {
+      stopResolveRef.current(finalTextRef.current.trim())
+      stopResolveRef.current = null
+    }
+  }, [clearRestartTimer, clearStopTimer])
 
   const reset = useCallback(() => {
     shouldContinueRef.current = false
@@ -111,14 +125,30 @@ export function useLiveTranscript(active: boolean) {
     setError(null)
   }, [detachAndAbort])
 
-  const stop = useCallback(() => {
+  const stop = useCallback((): Promise<string> => {
     shouldContinueRef.current = false
     clearRestartTimer()
     const recognition = recognitionRef.current
-    if (recognition) {
-      recognition.onresult = null
-      recognition.onerror = null
-      recognition.onend = null
+    setInterimText('')
+    if (!recognition) {
+      return Promise.resolve(finalTextRef.current.trim())
+    }
+
+    return new Promise((resolve) => {
+      stopResolveRef.current = resolve
+      clearStopTimer()
+      stopTimerRef.current = window.setTimeout(() => {
+        stopResolveRef.current = null
+        stopTimerRef.current = null
+        try {
+          recognition.abort()
+        } catch {
+          // Ignore abort errors while resolving the final transcript
+        }
+        recognitionRef.current = null
+        resolve(finalTextRef.current.trim())
+      }, 1200)
+
       try {
         recognition.stop()
       } catch {
@@ -127,11 +157,13 @@ export function useLiveTranscript(active: boolean) {
         } catch {
           // Ignore stop/abort errors
         }
+        stopResolveRef.current = null
+        clearStopTimer()
+        recognitionRef.current = null
+        resolve(finalTextRef.current.trim())
       }
-      recognitionRef.current = null
-    }
-    setInterimText('')
-  }, [clearRestartTimer])
+    })
+  }, [clearRestartTimer, clearStopTimer])
 
   const startSession = useCallback(() => {
     const Recognition = getSpeechRecognitionConstructor()
@@ -195,6 +227,12 @@ export function useLiveTranscript(active: boolean) {
         recognitionRef.current = null
         setInterimText('')
 
+        if (stopResolveRef.current) {
+          clearStopTimer()
+          stopResolveRef.current(finalTextRef.current.trim())
+          stopResolveRef.current = null
+        }
+
         if (shouldContinueRef.current) {
           clearRestartTimer()
           restartTimerRef.current = window.setTimeout(() => {
@@ -213,7 +251,7 @@ export function useLiveTranscript(active: boolean) {
       recognitionRef.current = null
       setError('Transkrip langsung tidak dapat dimulai di browser ini.')
     }
-  }, [clearRestartTimer, detachAndAbort])
+  }, [clearRestartTimer, clearStopTimer, detachAndAbort])
 
   const start = useCallback(() => {
     if (!supported) return
@@ -242,6 +280,7 @@ export function useLiveTranscript(active: boolean) {
     return () => {
       shouldContinueRef.current = false
       clearRestartTimer()
+      clearStopTimer()
       const recognition = recognitionRef.current
       recognitionRef.current = null
       if (recognition) {
@@ -255,7 +294,7 @@ export function useLiveTranscript(active: boolean) {
         }
       }
     }
-  }, [clearRestartTimer])
+  }, [clearRestartTimer, clearStopTimer])
 
   return {
     supported,
