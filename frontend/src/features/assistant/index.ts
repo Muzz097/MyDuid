@@ -1,0 +1,17 @@
+export { AssistantAvatar } from '@/features/assistant/AssistantAvatar'
+export { AssistantHeader } from '@/features/assistant/AssistantHeader'
+export { ChatComposer } from '@/features/assistant/ChatComposer'
+export { ChatEmptyState } from '@/features/assistant/ChatEmptyState'
+export { ChatMessageBubble } from '@/features/assistant/ChatMessageBubble'
+export { ChatMessageList } from '@/features/assistant/ChatMessageList'
+export { ConversationSidebar } from '@/features/assistant/ConversationSidebar'
+export {
+  IAI_AVATAR_SRC,
+  IAI_NAME,
+  IAI_TAGLINE,
+  SUGGESTED_QUESTIONS,
+} from '@/features/assistant/constants'
+export { SuggestedQuestionCard } from '@/features/assistant/SuggestedQuestionCard'
+export { TypingIndicator } from '@/features/assistant/TypingIndicator'
+export { WelcomeScreen } from '@/features/assistant/WelcomeScreen'
+export { useAssistantChat } from '@/features/assistant/useAssistantChat'

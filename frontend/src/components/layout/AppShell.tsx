@@ -76,10 +76,9 @@ const sidebarGroups: NavGroup[] = [
     title: 'Asisten',
     items: [
       {
-        label: 'Asisten',
+        to: '/asisten',
+        label: 'i-AI',
         icon: Bot,
-        disabled: true,
-        badge: 'Segera Hadir',
       },
     ],
   },
@@ -101,6 +100,8 @@ function getPageMeta(pathname: string): { title: string; subtitle: string } {
       return { title: 'Anggaran', subtitle: 'Pantau batas pengeluaran bulanan' }
     case '/kategori':
       return { title: 'Kategori', subtitle: 'Kelola kategori pemasukan dan pengeluaran' }
+    case '/asisten':
+      return { title: 'i-AI', subtitle: 'Asisten keuangan pribadi MyDuid' }
     case '/lainnya':
       return { title: 'Lainnya', subtitle: 'Pengaturan akun dan preferensi' }
     default:
@@ -138,6 +139,7 @@ function AppShellInner() {
   const headerHidden = useHideOnScroll()
 
   const meta = getPageMeta(pathname)
+  const isAssistantRoute = pathname === '/asisten' || pathname.startsWith('/asisten/')
 
   async function handleLogout() {
     await logout()
@@ -145,7 +147,12 @@ function AppShellInner() {
   }
 
   return (
-    <div className="flex min-h-dvh bg-page text-ink antialiased">
+    <div
+      className={cn(
+        'flex min-h-dvh bg-page text-ink antialiased',
+        isAssistantRoute && 'h-dvh overflow-hidden',
+      )}
+    >
       {/* 1. Desktop Sidebar */}
       <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-line bg-card px-4 py-5 lg:flex">
         {/* Brand */}
@@ -245,12 +252,13 @@ function AppShellInner() {
       </aside>
 
       {/* Main Container */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* 2. Header */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* 2. Header — hidden on i-AI chat for immersive messaging layout */}
         <header
           className={cn(
             'sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-line bg-card/85 px-4 backdrop-blur-md transition duration-200 lg:px-8 lg:translate-y-0 lg:opacity-100',
             headerHidden && '-translate-y-full opacity-0',
+            isAssistantRoute && 'hidden',
           )}
         >
           {/* Mobile Brand */}
@@ -309,18 +317,30 @@ function AppShellInner() {
         {/* Page Content */}
         <main
           className={cn(
-            'mx-auto w-full max-w-5xl flex-1 px-4 py-6',
-            'pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pb-8',
+            'mx-auto w-full flex-1',
+            isAssistantRoute
+              ? 'flex max-w-none min-h-0 flex-col overflow-hidden p-0'
+              : [
+                  'max-w-5xl px-4 py-6',
+                  'pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pb-8',
+                ],
           )}
         >
-          <PageTransition transitionKey={pathname}>
+          {isAssistantRoute ? (
             <Outlet />
-          </PageTransition>
+          ) : (
+            <PageTransition transitionKey={pathname}>
+              <Outlet />
+            </PageTransition>
+          )}
         </main>
 
-        {/* 3. Mobile Bottom Navigation */}
+        {/* 3. Mobile Bottom Navigation — hidden on immersive i-AI chat */}
         <nav
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+          className={cn(
+            'fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden',
+            isAssistantRoute && 'hidden',
+          )}
           aria-label="Navigasi bawah"
         >
           <div className="relative flex items-center justify-around px-2 pt-1.5 pb-1">
@@ -366,32 +386,32 @@ function AppShellInner() {
               </button>
             </div>
 
-            {/* 4. Dompet Navigation */}
-            <NavLink to="/dompet" className={bottomNavClassName}>
+            {/* 4. Laporan */}
+            <NavLink to="/laporan" className={bottomNavClassName}>
               {({ isActive }) => (
                 <>
-                  <Wallet
+                  <BarChart3
                     size={20}
                     strokeWidth={isActive ? 2.25 : 1.75}
                     className={cn(isActive && 'text-brand-600 dark:text-brand-400')}
                     aria-hidden
                   />
-                  <span>Dompet</span>
+                  <span>Laporan</span>
                 </>
               )}
             </NavLink>
 
-            {/* 5. Anggaran Navigation */}
-            <NavLink to="/anggaran" className={bottomNavClassName}>
+            {/* 5. Asisten / i-AI */}
+            <NavLink to="/asisten" className={bottomNavClassName}>
               {({ isActive }) => (
                 <>
-                  <PiggyBank
+                  <Bot
                     size={20}
                     strokeWidth={isActive ? 2.25 : 1.75}
                     className={cn(isActive && 'text-brand-600 dark:text-brand-400')}
                     aria-hidden
                   />
-                  <span>Anggaran</span>
+                  <span>Asisten</span>
                 </>
               )}
             </NavLink>

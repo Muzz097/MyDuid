@@ -6,6 +6,7 @@ import { AppShell } from '@/components/layout/AppShell'
 import { SplashScreen } from '@/components/layout/SplashScreen'
 import { hasSeenSplash } from '@/lib/splash'
 import { useAuth } from '@/lib/auth'
+import { AssistantPage } from '@/pages/AssistantPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MorePage } from '@/pages/MorePage'
@@ -47,6 +48,7 @@ export default function App() {
               <Route path="/dompet" element={<WalletsPage />} />
               <Route path="/anggaran" element={<BudgetsPage />} />
               <Route path="/kategori" element={<CategoriesPage />} />
+              <Route path="/asisten" element={<AssistantPage />} />
               <Route path="/lainnya" element={<MorePage />} />
             </Route>
           </Route>
