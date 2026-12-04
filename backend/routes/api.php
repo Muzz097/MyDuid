@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\AiConversationController;
+use App\Http\Controllers\AiConversationMessageController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\Auth\RegisterController;
@@ -28,6 +30,11 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', LogoutController::class);
     Route::get('/user', fn (Request $r) => new UserResource($r->user()));
+    Route::post('/ai/conversations/{conversation}/pin', [AiConversationController::class, 'pin']);
+    Route::post('/ai/conversations/{conversation}/messages', [AiConversationMessageController::class, 'store']);
+    Route::apiResource('ai/conversations', AiConversationController::class)
+        ->only(['index', 'store', 'show', 'update', 'destroy'])
+        ->parameters(['conversations' => 'conversation']);
     Route::patch('/wallets/{wallet}/archive', [WalletController::class, 'archive']);
     Route::get('/wallets/{wallet}/activity', [WalletController::class, 'activity']);
     Route::get('/wallets/{wallet}/goal', [WalletGoalController::class, 'show']);

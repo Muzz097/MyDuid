@@ -78,4 +78,12 @@ class User extends Authenticatable
     {
         return $this->hasMany(WalletGoal::class);
     }
+
+    /**
+     * Percakapan i-AI milik pengguna.
+     */
+    public function aiConversations(): HasMany
+    {
+        return $this->hasMany(AiConversation::class);
+    }
 }
