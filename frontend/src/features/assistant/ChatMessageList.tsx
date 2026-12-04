@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { Button } from '@/components/ui/Button'
 import { ChatMessageBubble } from '@/features/assistant/ChatMessageBubble'
 import type { ChatMessage } from '@/features/assistant/types'
@@ -9,6 +9,8 @@ type ChatMessageListProps = {
   hasOlderMessages?: boolean
   loadingOlderMessages?: boolean
   onLoadOlderMessages?: () => void
+  conversationId: string
+  scrollContainerRef: RefObject<HTMLDivElement | null>
   className?: string
 }
 
@@ -28,21 +30,82 @@ export function ChatMessageList({
   hasOlderMessages = false,
   loadingOlderMessages = false,
   onLoadOlderMessages,
+  conversationId,
+  scrollContainerRef,
   className,
 }: ChatMessageListProps) {
-  const endRef = useRef<HTMLDivElement | null>(null)
   const lastMessageId = messages.at(-1)?.id ?? null
-  const previousLastMessageId = useRef<string | null>(null)
+  const pendingScrollRestore = useRef<{
+    scrollHeight: number
+    scrollTop: number
+    messageCount: number
+  } | null>(null)
+  const previousConversationId = useRef(conversationId)
+  const previousLastMessageId = useRef(lastMessageId)
+  const previousLoadingOlderMessages = useRef(loadingOlderMessages)
+  const hasMounted = useRef(false)
 
-  useEffect(() => {
-    if (
-      lastMessageId !== null &&
-      lastMessageId !== previousLastMessageId.current
-    ) {
-      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    if (!hasMounted.current || previousConversationId.current !== conversationId) {
+      pendingScrollRestore.current = null
+      container.scrollTop = container.scrollHeight
+      previousConversationId.current = conversationId
+      previousLastMessageId.current = lastMessageId
+      previousLoadingOlderMessages.current = loadingOlderMessages
+      hasMounted.current = true
+      return
     }
+
+    const pending = pendingScrollRestore.current
+    let restoredScroll = false
+    if (pending && messages.length > pending.messageCount) {
+      container.scrollTop =
+        pending.scrollTop + container.scrollHeight - pending.scrollHeight
+      pendingScrollRestore.current = null
+      restoredScroll = true
+    } else if (
+      pending &&
+      previousLoadingOlderMessages.current &&
+      !loadingOlderMessages
+    ) {
+      pendingScrollRestore.current = null
+    }
+
+    if (lastMessageId !== previousLastMessageId.current) {
+      if (
+        !restoredScroll &&
+        !loadingOlderMessages &&
+        !pendingScrollRestore.current
+      ) {
+        container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
+      }
+    }
+
+    previousConversationId.current = conversationId
     previousLastMessageId.current = lastMessageId
-  }, [lastMessageId])
+    previousLoadingOlderMessages.current = loadingOlderMessages
+  }, [
+    conversationId,
+    lastMessageId,
+    loadingOlderMessages,
+    messages.length,
+    scrollContainerRef,
+  ])
+
+  function loadOlderMessages() {
+    const container = scrollContainerRef.current
+    if (container) {
+      pendingScrollRestore.current = {
+        scrollHeight: container.scrollHeight,
+        scrollTop: container.scrollTop,
+        messageCount: messages.length,
+      }
+    }
+    onLoadOlderMessages?.()
+  }
 
   return (
     <div
@@ -59,7 +122,7 @@ export function ChatMessageList({
             size="sm"
             loading={loadingOlderMessages}
             disabled={loadingOlderMessages}
-            onClick={onLoadOlderMessages}
+            onClick={loadOlderMessages}
           >
             Muat pesan yang lebih lama
           </Button>
@@ -74,7 +137,6 @@ export function ChatMessageList({
         />
       ))}
 
-      <div ref={endRef} />
     </div>
   )
 }

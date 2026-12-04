@@ -23,6 +23,13 @@ type MessagePagination = {
   hasMore: boolean
 }
 
+type ConversationListStatus = {
+  revision: number
+  error: string | null
+}
+
+const EMPTY_CONVERSATIONS: Conversation[] = []
+
 function mapConversation(resource: ConversationResource): Conversation {
   return {
     id: String(resource.id),
@@ -95,8 +102,8 @@ function updateConversation(
 }
 
 export function useAssistantChat(userId: number | null) {
-  const [storedUserId, setStoredUserId] = useState<number | null>(null)
   const [conversationsState, setConversationsState] = useState<Conversation[]>([])
+  const [conversationsRevision, setConversationsRevision] = useState(-1)
   const [activeIdState, setActiveIdState] = useState<string | null>(null)
   const [activeDetail, setActiveDetail] = useState<Conversation | null>(null)
   const [messagePagination, setMessagePagination] = useState<MessagePagination>({
@@ -107,93 +114,95 @@ export function useAssistantChat(userId: number | null) {
   const [draft, setDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [searchRevision, setSearchRevision] = useState(0)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [composerNotice, setComposerNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
-  const [listLoading, setListLoading] = useState(true)
+  const [listStatus, setListStatus] = useState<ConversationListStatus>({
+    revision: -1,
+    error: null,
+  })
   const [listLoadingMore, setListLoadingMore] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
   const [olderMessagesLoading, setOlderMessagesLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [busyConversationId, setBusyConversationId] = useState<string | null>(null)
-  const [listPage, setListPage] = useState({ currentPage: 1, lastPage: 1 })
+  const [listPage, setListPage] = useState({
+    revision: -1,
+    currentPage: 1,
+    lastPage: 1,
+  })
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const activeIdRef = useRef<string | null>(null)
   const listRequestRef = useRef(0)
   const detailRequestRef = useRef(0)
   const sendLockRef = useRef(false)
 
-  const accountMatches = storedUserId === userId
-  const conversations = accountMatches ? conversationsState : []
-  const activeId = accountMatches ? activeIdState : null
+  const conversations =
+    userId !== null && conversationsRevision === searchRevision
+      ? conversationsState
+      : EMPTY_CONVERSATIONS
+  const activeId = activeIdState
   const activeConversation =
-    accountMatches && activeDetail?.id === activeId ? activeDetail : null
+    activeDetail?.id === activeId ? activeDetail : null
+  const listLoading =
+    userId !== null && listStatus.revision !== searchRevision
+  const listError =
+    listStatus.revision === searchRevision ? listStatus.error : null
 
   useEffect(() => {
-    setStoredUserId(userId)
-    setConversationsState([])
-    setActiveIdState(null)
-    setActiveDetail(null)
-    activeIdRef.current = null
-    setListPage({ currentPage: 1, lastPage: 1 })
-    setMessagePagination({ currentPage: 1, lastPage: 1, hasMore: false })
-    setDraft('')
-    setActionError(null)
-    setListError(null)
-    setDetailError(null)
-    setComposerNotice(null)
-    setListLoading(userId !== null)
-    setListLoadingMore(false)
-    setDetailLoading(false)
-    setOlderMessagesLoading(false)
-    setSending(false)
-    setBusyConversationId(null)
-    listRequestRef.current += 1
-    detailRequestRef.current += 1
-    sendLockRef.current = false
-  }, [userId])
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setDebouncedSearch(searchQuery), 300)
+    if (searchQuery === debouncedSearch) return
+    const timeout = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery)
+      setSearchRevision((revision) => revision + 1)
+    }, 300)
     return () => window.clearTimeout(timeout)
-  }, [searchQuery])
+  }, [debouncedSearch, searchQuery])
 
   useEffect(() => {
     const requestId = ++listRequestRef.current
-    if (userId === null) {
-      setListLoading(false)
-      return
-    }
-
-    setListLoading(true)
-    setListError(null)
-    setListPage({ currentPage: 1, lastPage: 1 })
-    setConversationsState([])
+    if (userId === null) return
 
     void listConversations(debouncedSearch)
       .then((response) => {
         if (requestId !== listRequestRef.current) return
         setConversationsState(response.data.map(mapConversation))
+        setConversationsRevision(searchRevision)
         setListPage({
+          revision: searchRevision,
           currentPage: response.meta.current_page,
           lastPage: response.meta.last_page,
         })
+        setListStatus({ revision: searchRevision, error: null })
       })
       .catch((error: unknown) => {
         if (requestId !== listRequestRef.current) return
         setConversationsState([])
-        setListError(errorMessage(error))
-      })
-      .finally(() => {
-        if (requestId === listRequestRef.current) setListLoading(false)
+        setConversationsRevision(searchRevision)
+        setListPage({
+          revision: searchRevision,
+          currentPage: 1,
+          lastPage: 1,
+        })
+        setListStatus({
+          revision: searchRevision,
+          error: errorMessage(error),
+        })
       })
 
     return () => {
       if (requestId === listRequestRef.current) listRequestRef.current += 1
     }
-  }, [userId, debouncedSearch])
+  }, [userId, debouncedSearch, searchRevision])
+
+  useEffect(
+    () => () => {
+      listRequestRef.current += 1
+      detailRequestRef.current += 1
+    },
+    [],
+  )
 
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerRef.current?.focus())
@@ -206,21 +215,29 @@ export function useAssistantChat(userId: number | null) {
       const response = await listConversations(query)
       if (requestId !== listRequestRef.current || userId === null) return
       setConversationsState(response.data.map(mapConversation))
+      setConversationsRevision(searchRevision)
       setListPage({
+        revision: searchRevision,
         currentPage: response.meta.current_page,
         lastPage: response.meta.last_page,
       })
-      setListError(null)
+      setListStatus({ revision: searchRevision, error: null })
     } catch (error) {
-      if (requestId === listRequestRef.current) setListError(errorMessage(error))
+      if (requestId === listRequestRef.current) {
+        setListStatus({
+          revision: searchRevision,
+          error: errorMessage(error),
+        })
+      }
     }
-  }, [debouncedSearch, userId])
+  }, [debouncedSearch, searchRevision, userId])
 
   const loadMoreConversations = useCallback(async () => {
     if (
       userId === null ||
       listLoadingMore ||
       listLoading ||
+      listPage.revision !== searchRevision ||
       listPage.currentPage >= listPage.lastPage
     ) {
       return
@@ -228,7 +245,11 @@ export function useAssistantChat(userId: number | null) {
 
     const requestId = ++listRequestRef.current
     setListLoadingMore(true)
-    setListError(null)
+    setListStatus((current) =>
+      current.revision === searchRevision
+        ? { ...current, error: null }
+        : current,
+    )
     try {
       const response = await listConversations(
         debouncedSearch,
@@ -239,11 +260,18 @@ export function useAssistantChat(userId: number | null) {
         mergeConversations(current, response.data.map(mapConversation)),
       )
       setListPage({
+        revision: searchRevision,
         currentPage: response.meta.current_page,
         lastPage: response.meta.last_page,
       })
+      setListStatus({ revision: searchRevision, error: null })
     } catch (error) {
-      if (requestId === listRequestRef.current) setListError(errorMessage(error))
+      if (requestId === listRequestRef.current) {
+        setListStatus({
+          revision: searchRevision,
+          error: errorMessage(error),
+        })
+      }
     } finally {
       if (requestId === listRequestRef.current) setListLoadingMore(false)
     }
@@ -251,7 +279,9 @@ export function useAssistantChat(userId: number | null) {
     debouncedSearch,
     listLoading,
     listLoadingMore,
+    searchRevision,
     listPage.currentPage,
+    listPage.revision,
     listPage.lastPage,
     userId,
   ])
@@ -421,7 +451,6 @@ export function useAssistantChat(userId: number | null) {
         setActiveDetail((current) =>
           current?.id === id ? { ...current, ...updated } : current,
         )
-        void refreshConversations()
         return true
       } catch (error) {
         setActionError(errorMessage(error))
@@ -430,7 +459,7 @@ export function useAssistantChat(userId: number | null) {
         setBusyConversationId(null)
       }
     },
-    [refreshConversations],
+    [],
   )
 
   const deleteConversation = useCallback(
@@ -481,6 +510,7 @@ export function useAssistantChat(userId: number | null) {
     }
 
     sendLockRef.current = true
+    let shouldRefreshConversations = false
     setSending(true)
     setActionError(null)
     setComposerNotice(null)
@@ -535,6 +565,7 @@ export function useAssistantChat(userId: number | null) {
           }
         }
       } else {
+        shouldRefreshConversations = true
         const response = await sendConversationMessage(id, text)
         const message = mapMessage(response.data)
         setActiveDetail((current) => {
@@ -575,7 +606,7 @@ export function useAssistantChat(userId: number | null) {
       }
 
       setSidebarOpen(false)
-      void refreshConversations()
+      if (shouldRefreshConversations) void refreshConversations()
       focusComposer()
     } catch (error) {
       setActionError(errorMessage(error))
@@ -589,12 +620,14 @@ export function useAssistantChat(userId: number | null) {
     () => groupConversations(conversations),
     [conversations],
   )
-  const hasMoreConversations = listPage.currentPage < listPage.lastPage
+  const hasMoreConversations =
+    listPage.revision === searchRevision &&
+    listPage.currentPage < listPage.lastPage
   const composerDisabled =
     sending ||
     detailLoading ||
-    (activeId !== null && activeConversation === null) ||
-    !accountMatches
+    userId === null ||
+    (activeId !== null && activeConversation === null)
 
   return {
     conversations,
