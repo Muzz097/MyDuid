@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/Button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Input } from '@/components/ui/Input'
 import { Sheet } from '@/components/ui/Sheet'
 import { AssistantHeader } from '@/features/assistant/AssistantHeader'
 import { ChatComposer } from '@/features/assistant/ChatComposer'
@@ -25,6 +26,13 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
     id: string
     title: string
   } | null>(null)
+  const [renameTarget, setRenameTarget] = useState<{
+    id: string
+    title: string
+  } | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState(false)
 
   const sidebar = (
     <ConversationSidebar
@@ -54,6 +62,32 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
     if (await chat.deleteConversation(deleteTarget.id)) setDeleteTarget(null)
   }
 
+  async function submitRename() {
+    if (!renameTarget || renaming) return
+    const trimmed = renameValue.trim()
+    if (!trimmed) {
+      setRenameError('Judul percakapan harus diisi.')
+      return
+    }
+    if (trimmed.length > 120) {
+      setRenameError('Judul percakapan maksimal 120 karakter.')
+      return
+    }
+
+    setRenaming(true)
+    setRenameError(null)
+    try {
+      const ok = await chat.renameConversation(renameTarget.id, trimmed)
+      if (ok) {
+        setRenameTarget(null)
+      } else {
+        setRenameError('Gagal mengubah nama percakapan. Silakan coba lagi.')
+      }
+    } finally {
+      setRenaming(false)
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-page">
       {/* Desktop conversation sidebar */}
@@ -64,9 +98,36 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
       {/* Main chat column */}
       <section className="flex min-w-0 flex-1 flex-col">
         <AssistantHeader
+          activeConversation={chat.activeConversation}
+          busy={
+            chat.activeConversation !== null &&
+            chat.busyConversationId === chat.activeConversation.id
+          }
           onBack={() => navigate('/')}
           onOpenSidebar={() => chat.setSidebarOpen(true)}
-          onOpenMenu={() => chat.setSidebarOpen(true)}
+          onRequestRename={() => {
+            if (!chat.activeConversation) return
+            setRenameTarget({
+              id: chat.activeConversation.id,
+              title: chat.activeConversation.title,
+            })
+            setRenameValue(chat.activeConversation.title)
+            setRenameError(null)
+          }}
+          onTogglePin={() => {
+            if (!chat.activeConversation) return
+            void chat.togglePinned(
+              chat.activeConversation.id,
+              !chat.activeConversation.pinned,
+            )
+          }}
+          onRequestDelete={() => {
+            if (!chat.activeConversation) return
+            setDeleteTarget({
+              id: chat.activeConversation.id,
+              title: chat.activeConversation.title,
+            })
+          }}
         />
 
         <div
@@ -168,6 +229,48 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDelete}
       />
+
+      <Sheet
+        open={renameTarget !== null}
+        onClose={() => {
+          if (!renaming) setRenameTarget(null)
+        }}
+        title="Ubah nama percakapan"
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submitRename()
+          }}
+          className="space-y-5"
+        >
+          <Input
+            label="Judul percakapan"
+            value={renameValue}
+            onChange={(event) => {
+              setRenameValue(event.target.value)
+              if (renameError) setRenameError(null)
+            }}
+            maxLength={120}
+            error={renameError ?? undefined}
+            disabled={renaming}
+            autoFocus
+          />
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setRenameTarget(null)}
+              disabled={renaming}
+            >
+              Batal
+            </Button>
+            <Button type="submit" variant="primary" loading={renaming}>
+              Simpan
+            </Button>
+          </div>
+        </form>
+      </Sheet>
     </div>
   )
 }

@@ -603,3 +603,18 @@
 .wrapped-wallet-glow {
   animation: wrapped-wallet-pulse 1.8s var(--ease-soft) 3;
 }
+
+@keyframes iai-wave-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.iai-avatar-wave {
+  animation: iai-wave-pulse 2.4s var(--ease-soft) infinite;
+}

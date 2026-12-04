@@ -1,0 +1,51 @@
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | AI Conversation Provider
+    |--------------------------------------------------------------------------
+    |
+    | i-AI talks to an external AI provider only through the backend. Keep the
+    | API key in the server environment and never expose it to the frontend.
+    | The model is configurable so it can be changed without editing source.
+    |
+    */
+
+    'provider' => env('AI_PROVIDER', 'openai'),
+
+    'model' => env('AI_MODEL', 'gpt-4.1-mini'),
+
+    'request_timeout' => (int) env('AI_REQUEST_TIMEOUT', 60),
+
+    'connect_timeout' => (int) env('AI_CONNECT_TIMEOUT', 10),
+
+    'max_output_tokens' => (int) env('AI_MAX_OUTPUT_TOKENS', 800),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Conversation Context
+    |--------------------------------------------------------------------------
+    |
+    | Only the latest messages from the active conversation are sent to the
+    | provider. The system prompt is always created by the backend.
+    |
+    */
+
+    'max_context_messages' => (int) env('AI_MAX_CONTEXT_MESSAGES', 20),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Chat Endpoint Rate Limit
+    |--------------------------------------------------------------------------
+    */
+
+    'rate_limit_per_minute' => (int) env('AI_RATE_LIMIT_PER_MINUTE', 20),
+
+    'openai' => [
+        'api_key' => env('OPENAI_API_KEY'),
+        'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+    ],
+
+];

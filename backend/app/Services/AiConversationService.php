@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\User;
+use App\Support\Ai\AiChatResult;
 use Illuminate\Support\Facades\DB;
 
 class AiConversationService
@@ -52,15 +53,36 @@ class AiConversationService
     /**
      * Simpan pesan pengguna. Judul default diisi dari pesan pertama
      * agar daftar percakapan tetap mudah dikenali.
+     *
+     * Bila client_message_id diberikan dan pesan dengan kunci yang sama sudah
+     * ada, pesan lama dipakai kembali agar retry tidak membuat duplikat.
      */
-    public function appendUserMessage(AiConversation $conversation, string $content): AiMessage
-    {
-        return DB::transaction(function () use ($conversation, $content) {
+    public function appendUserMessage(
+        AiConversation $conversation,
+        string $content,
+        ?string $clientMessageId = null,
+    ): AiMessage {
+        $clientMessageId = $clientMessageId === null ? null : trim($clientMessageId);
+        $clientMessageId = $clientMessageId === '' ? null : $clientMessageId;
+
+        return DB::transaction(function () use ($conversation, $content, $clientMessageId) {
             /** @var AiConversation $locked */
             $locked = AiConversation::query()
                 ->whereKey($conversation->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($clientMessageId !== null) {
+                /** @var AiMessage|null $existing */
+                $existing = $locked->messages()
+                    ->where('role', AiMessage::ROLE_USER)
+                    ->where('metadata->client_message_id', $clientMessageId)
+                    ->first();
+
+                if ($existing !== null) {
+                    return $existing;
+                }
+            }
 
             $isFirstUserMessage = ! $locked->messages()
                 ->where('role', AiMessage::ROLE_USER)
@@ -70,6 +92,9 @@ class AiConversationService
             $message = $locked->messages()->create([
                 'role' => AiMessage::ROLE_USER,
                 'content' => $content,
+                'metadata' => $clientMessageId === null
+                    ? null
+                    : ['client_message_id' => $clientMessageId],
             ]);
 
             if ($isFirstUserMessage && $locked->title === self::DEFAULT_TITLE) {
@@ -78,6 +103,93 @@ class AiConversationService
 
             // Menjaga urutan daftar percakapan berdasarkan aktivitas terakhir.
             $locked->save();
+
+            return $message->refresh();
+        });
+    }
+
+    /**
+     * Cari jawaban asisten yang sudah tersimpan untuk pesan pengguna tertentu.
+     */
+    public function findAssistantReply(AiMessage $userMessage): ?AiMessage
+    {
+        /** @var AiMessage|null $reply */
+        $reply = AiMessage::query()
+            ->where('conversation_id', $userMessage->conversation_id)
+            ->where('role', AiMessage::ROLE_ASSISTANT)
+            ->where('metadata->reply_to_message_id', $userMessage->getKey())
+            ->first();
+
+        return $reply;
+    }
+
+    /**
+     * Ambil sejumlah pesan terakhir yang relevan dalam urutan kronologis.
+     * Hanya role user dan assistant yang dikirim sebagai konteks.
+     *
+     * @return list<array{role: string, content: string}>
+     */
+    public function contextMessages(AiConversation $conversation, int $limit): array
+    {
+        return $conversation->messages()
+            ->whereIn('role', [AiMessage::ROLE_USER, AiMessage::ROLE_ASSISTANT])
+            ->orderByDesc('id')
+            ->limit(max(1, $limit))
+            ->get(['role', 'content'])
+            ->reverse()
+            ->values()
+            ->map(fn (AiMessage $message) => [
+                'role' => $message->role,
+                'content' => $message->content,
+            ])
+            ->all();
+    }
+
+    /**
+     * Simpan jawaban asisten beserta metadata teknis yang aman.
+     */
+    public function appendAssistantMessage(
+        AiConversation $conversation,
+        AiMessage $userMessage,
+        AiChatResult $result,
+    ): AiMessage {
+        return DB::transaction(function () use ($conversation, $userMessage, $result) {
+            /** @var AiConversation $locked */
+            $locked = AiConversation::query()
+                ->whereKey($conversation->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Lindungi dari dua penyimpanan jawaban untuk pesan pengguna yang sama.
+            /** @var AiMessage|null $existing */
+            $existing = $locked->messages()
+                ->where('role', AiMessage::ROLE_ASSISTANT)
+                ->where('metadata->reply_to_message_id', $userMessage->getKey())
+                ->first();
+
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            $metadata = [
+                'provider' => $result->provider,
+                'model' => $result->model,
+                'reply_to_message_id' => $userMessage->getKey(),
+            ];
+
+            if ($result->usage !== []) {
+                $metadata['usage'] = $result->usage;
+            }
+
+            /** @var AiMessage $message */
+            $message = $locked->messages()->create([
+                'role' => AiMessage::ROLE_ASSISTANT,
+                'content' => $result->content,
+                'metadata' => $metadata,
+            ]);
+
+            // Memperbarui aktivitas terakhir percakapan untuk sidebar.
+            $locked->touch();
 
             return $message->refresh();
         });
