@@ -17,22 +17,35 @@ use JsonException;
 
 class ReceiptTransactionDraftService
 {
-    public function __construct(private IndonesianRupiahParser $amountParser) {}
+    private const SERVICE_NAME = 'receipt_parsing';
+
+    public function __construct(
+        private IndonesianRupiahParser $amountParser,
+        private GeminiDiagnostics $diagnostics,
+    ) {}
 
     /**
      * @return array{draft: array<string, mixed>, model: string}
      */
     public function parse(User $user, UploadedFile $image): array
     {
+        $requestId = $this->diagnostics->correlationId();
+        $model = trim((string) config('services.gemini.receipt_parsing.model', 'gemini-3.1-flash-lite')) ?: 'gemini-3.1-flash-lite';
         $apiKey = trim((string) config('services.gemini.api_key'));
         if ($apiKey === '') {
+            Log::warning('Gemini receipt draft API key is not configured.', [
+                'service' => self::SERVICE_NAME,
+                'model' => $model,
+                'error_category' => 'missing_api_key',
+                'request_id' => $requestId,
+            ]);
+
             throw new ReceiptParseException(
                 'Layanan pemrosesan struk belum dikonfigurasi. Hubungi administrator.',
                 503,
             );
         }
 
-        $model = trim((string) config('services.gemini.receipt_parsing.model', 'gemini-3.1-flash-lite')) ?: 'gemini-3.1-flash-lite';
         $timeout = max(1, (int) config('services.gemini.receipt_parsing.timeout', 60));
         $connectTimeout = max(1, (int) config('services.gemini.receipt_parsing.connect_timeout', 10));
         $imageBytes = file_get_contents($image->getRealPath());
@@ -51,6 +64,8 @@ class ReceiptTransactionDraftService
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name', 'type']);
+
+        $startedAt = hrtime(true);
 
         try {
             $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
@@ -94,13 +109,16 @@ class ReceiptTransactionDraftService
                     ],
                 ]);
         } catch (ConnectionException $exception) {
-            Log::warning('Gemini receipt draft connection failed.', [
+            $classification = $this->diagnostics->classifyConnectionException($exception);
+            Log::warning('Gemini receipt draft connection failed.', array_merge([
+                'service' => self::SERVICE_NAME,
                 'model' => $model,
                 'exception' => $exception::class,
-            ]);
+                'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'request_id' => $requestId,
+            ], $classification));
 
-            $message = strtolower($exception->getMessage());
-            if (str_contains($message, 'timeout') || str_contains($message, 'timed out') || str_contains($message, 'curl error 28')) {
+            if ($classification['error_category'] === 'timeout') {
                 throw new ReceiptParseException(
                     'Layanan pemrosesan struk tidak merespons tepat waktu. Silakan coba lagi.',
                     504,
@@ -113,8 +131,12 @@ class ReceiptTransactionDraftService
             );
         } catch (JsonException $exception) {
             Log::warning('Gemini receipt draft context could not be encoded.', [
+                'service' => self::SERVICE_NAME,
                 'model' => $model,
                 'exception' => $exception::class,
+                'error_category' => 'request_encoding_error',
+                'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'request_id' => $requestId,
             ]);
 
             throw new ReceiptParseException(
@@ -123,8 +145,12 @@ class ReceiptTransactionDraftService
             );
         } catch (\Throwable $exception) {
             Log::error('Gemini receipt draft request failed unexpectedly.', [
+                'service' => self::SERVICE_NAME,
                 'model' => $model,
                 'exception' => $exception::class,
+                'error_category' => 'unexpected_error',
+                'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'request_id' => $requestId,
             ]);
 
             throw new ReceiptParseException(
@@ -133,23 +159,25 @@ class ReceiptTransactionDraftService
             );
         }
 
+        $durationMs = $this->diagnostics->durationMs($startedAt);
+
         if ($response->failed()) {
-            throw $this->providerError($response, $model);
+            throw $this->providerError($response, $model, $durationMs, $requestId);
         }
 
         $content = $response->json('candidates.0.content.parts.0.text');
         if (! is_string($content)) {
-            throw $this->invalidProviderResponse($model);
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
         }
 
         try {
             $parsed = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            throw $this->invalidProviderResponse($model);
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
         }
 
         if (! is_array($parsed) || ! $this->hasValidShape($parsed)) {
-            throw $this->invalidProviderResponse($model);
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
         }
 
         return [
@@ -504,12 +532,16 @@ class ReceiptTransactionDraftService
         return $text === '' || mb_strlen($text) > $maxLength ? null : $text;
     }
 
-    private function providerError(Response $response, string $model): ReceiptParseException
+    private function providerError(Response $response, string $model, int $durationMs, string $requestId): ReceiptParseException
     {
         $status = $response->status();
         Log::warning('Gemini receipt draft provider returned an error.', [
+            'service' => self::SERVICE_NAME,
             'model' => $model,
             'http_status' => $status,
+            'error_category' => $this->diagnostics->classifyHttpStatus($status),
+            'duration_ms' => $durationMs,
+            'request_id' => $requestId,
         ]);
 
         if ($status === 429) {
@@ -546,10 +578,15 @@ class ReceiptTransactionDraftService
         );
     }
 
-    private function invalidProviderResponse(string $model): ReceiptParseException
+    private function invalidProviderResponse(string $model, int $status, int $durationMs, string $requestId): ReceiptParseException
     {
         Log::warning('Gemini receipt draft provider returned an invalid response.', [
+            'service' => self::SERVICE_NAME,
             'model' => $model,
+            'http_status' => $status,
+            'error_category' => 'invalid_response',
+            'duration_ms' => $durationMs,
+            'request_id' => $requestId,
         ]);
 
         return new ReceiptParseException(

@@ -16,22 +16,35 @@ use JsonException;
 
 class VoiceTransactionDraftService
 {
-    public function __construct(private IndonesianRupiahParser $amountParser) {}
+    private const SERVICE_NAME = 'voice_parsing';
+
+    public function __construct(
+        private IndonesianRupiahParser $amountParser,
+        private GeminiDiagnostics $diagnostics,
+    ) {}
 
     /**
      * @return array{draft: array<string, mixed>, model: string}
      */
     public function parse(User $user, string $transcript): array
     {
+        $requestId = $this->diagnostics->correlationId();
+        $model = trim((string) config('services.gemini.voice_parsing.model', 'gemini-3.1-flash-lite')) ?: 'gemini-3.1-flash-lite';
         $apiKey = trim((string) config('services.gemini.api_key'));
         if ($apiKey === '') {
+            Log::warning('Gemini voice draft API key is not configured.', [
+                'service' => self::SERVICE_NAME,
+                'model' => $model,
+                'error_category' => 'missing_api_key',
+                'request_id' => $requestId,
+            ]);
+
             throw new VoiceTransactionParseException(
                 'Layanan pemrosesan transkrip belum dikonfigurasi. Hubungi administrator.',
                 503,
             );
         }
 
-        $model = trim((string) config('services.gemini.voice_parsing.model', 'gemini-3.1-flash-lite')) ?: 'gemini-3.1-flash-lite';
         $timeout = max(1, (int) config('services.gemini.voice_parsing.timeout', 30));
         $connectTimeout = max(1, (int) config('services.gemini.voice_parsing.connect_timeout', 10));
 
@@ -43,6 +56,8 @@ class VoiceTransactionDraftService
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name', 'type']);
+
+        $startedAt = hrtime(true);
 
         try {
             $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
@@ -80,13 +95,16 @@ class VoiceTransactionDraftService
                     ],
                 ]);
         } catch (ConnectionException $exception) {
-            Log::warning('Gemini voice draft connection failed.', [
+            $classification = $this->diagnostics->classifyConnectionException($exception);
+            Log::warning('Gemini voice draft connection failed.', array_merge([
+                'service' => self::SERVICE_NAME,
                 'model' => $model,
                 'exception' => $exception::class,
-            ]);
+                'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'request_id' => $requestId,
+            ], $classification));
 
-            $message = strtolower($exception->getMessage());
-            if (str_contains($message, 'timeout') || str_contains($message, 'timed out') || str_contains($message, 'curl error 28')) {
+            if ($classification['error_category'] === 'timeout') {
                 throw new VoiceTransactionParseException(
                     'Layanan pemrosesan transkrip tidak merespons tepat waktu. Silakan coba lagi.',
                     504,
@@ -99,8 +117,12 @@ class VoiceTransactionDraftService
             );
         } catch (JsonException $exception) {
             Log::warning('Gemini voice draft request could not be encoded.', [
+                'service' => self::SERVICE_NAME,
                 'model' => $model,
                 'exception' => $exception::class,
+                'error_category' => 'request_encoding_error',
+                'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'request_id' => $requestId,
             ]);
 
             throw new VoiceTransactionParseException(
@@ -109,8 +131,12 @@ class VoiceTransactionDraftService
             );
         } catch (\Throwable $exception) {
             Log::error('Gemini voice draft request failed unexpectedly.', [
+                'service' => self::SERVICE_NAME,
                 'model' => $model,
                 'exception' => $exception::class,
+                'error_category' => 'unexpected_error',
+                'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'request_id' => $requestId,
             ]);
 
             throw new VoiceTransactionParseException(
@@ -119,23 +145,25 @@ class VoiceTransactionDraftService
             );
         }
 
+        $durationMs = $this->diagnostics->durationMs($startedAt);
+
         if ($response->failed()) {
-            throw $this->providerError($response, $model);
+            throw $this->providerError($response, $model, $durationMs, $requestId);
         }
 
         $content = $response->json('candidates.0.content.parts.0.text');
         if (! is_string($content)) {
-            throw $this->invalidProviderResponse();
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
         }
 
         try {
             $parsed = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            throw $this->invalidProviderResponse();
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
         }
 
         if (! is_array($parsed) || ! $this->hasValidShape($parsed)) {
-            throw $this->invalidProviderResponse();
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
         }
 
         return [
@@ -277,8 +305,18 @@ class VoiceTransactionDraftService
             ->filter(fn (Wallet $wallet) => $this->walletNameIsMentioned($transcript, $wallet->name))
             ->pluck('name')
             ->map(fn (string $name) => mb_strtolower(trim($name)));
-        if ($merchant !== null && $matchedWalletNames->contains(fn (string $name) => mb_strtolower($merchant) === $name)) {
-            $merchant = null;
+        if ($merchant !== null) {
+            $normalizedMerchant = mb_strtolower(trim($merchant));
+            $merchantWithoutWalletPrefix = trim((string) preg_replace(
+                '/^(?:dompet|wallet|rekening|akun)\s+/u',
+                '',
+                $normalizedMerchant,
+            ));
+            if ($matchedWalletNames->contains(
+                fn (string $name) => $normalizedMerchant === $name || $merchantWithoutWalletPrefix === $name,
+            )) {
+                $merchant = null;
+            }
         }
         $merchantSource = $merchant === null
             ? 'missing'
@@ -498,11 +536,15 @@ class VoiceTransactionDraftService
         }
 
         $walletWords = preg_split('/[^\p{L}\p{N}]+/u', $walletName, -1, PREG_SPLIT_NO_EMPTY);
+        $genericWalletWords = ['dompet', 'wallet', 'bank', 'rekening', 'akun', 'kartu', 'saldo', 'uang', 'ewallet'];
 
         return is_array($transcriptWords)
             && is_array($walletWords)
             && array_intersect(
-                array_filter($walletWords, fn (string $word) => mb_strlen($word) >= 3),
+                array_filter(
+                    $walletWords,
+                    fn (string $word) => mb_strlen($word) >= 3 && ! in_array($word, $genericWalletWords, true),
+                ),
                 $transcriptWords,
             ) !== [];
     }
@@ -612,12 +654,16 @@ class VoiceTransactionDraftService
         return 'Mohon lengkapi '.implode(', ', $questions).'.';
     }
 
-    private function providerError(Response $response, string $model): VoiceTransactionParseException
+    private function providerError(Response $response, string $model, int $durationMs, string $requestId): VoiceTransactionParseException
     {
         $status = $response->status();
         Log::warning('Gemini voice draft provider returned an error.', [
+            'service' => self::SERVICE_NAME,
             'model' => $model,
             'http_status' => $status,
+            'error_category' => $this->diagnostics->classifyHttpStatus($status),
+            'duration_ms' => $durationMs,
+            'request_id' => $requestId,
         ]);
 
         if ($status === 429) {
@@ -654,9 +700,16 @@ class VoiceTransactionDraftService
         );
     }
 
-    private function invalidProviderResponse(): VoiceTransactionParseException
+    private function invalidProviderResponse(string $model, int $status, int $durationMs, string $requestId): VoiceTransactionParseException
     {
-        Log::warning('Gemini voice draft provider returned an invalid response.');
+        Log::warning('Gemini voice draft provider returned an invalid response.', [
+            'service' => self::SERVICE_NAME,
+            'model' => $model,
+            'http_status' => $status,
+            'error_category' => 'invalid_response',
+            'duration_ms' => $durationMs,
+            'request_id' => $requestId,
+        ]);
 
         return new VoiceTransactionParseException(
             'Respons layanan AI tidak valid. Silakan coba lagi.',

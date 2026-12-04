@@ -251,7 +251,7 @@ it('tidak memilih dompet tanpa penyebutan eksplisit dan tetap dapat memberi sara
         ->assertJsonPath('data.draft.wallet_suggestion.id', $wallet->id)
         ->assertJsonPath('data.draft.field_status.wallet_id.source', 'missing')
         ->assertJsonPath('data.draft.missing_fields', fn ($fields) => in_array('wallet_id', $fields, true))
-        ->assertJsonPath('data.draft.clarification_question', 'Mohon lengkapi kategori yang sesuai, dompet yang digunakan.');
+        ->assertJsonPath('data.draft.clarification_question', 'Mohon lengkapi tanggal transaksinya, kategori yang sesuai, dompet yang digunakan.');
 });
 
 it('mengembalikan draft parsial dan pertanyaan saat nominal tidak jelas atau informasi kurang', function () {
@@ -329,8 +329,8 @@ it('membaca transfer sebagai pengeluaran dan tidak mencampur nama dompet dengan 
         ->assertJsonPath('data.draft.transaction_type', 'expense')
         ->assertJsonPath('data.draft.amount', 100000)
         ->assertJsonPath('data.draft.merchant', null)
-        ->assertJsonPath('data.draft.wallet_id', $jago->id)
-        ->assertJsonPath('data.draft.wallet_name', 'Jago');
+        ->assertJsonPath('data.draft.wallet_id', null)
+        ->assertJsonPath('data.draft.wallet_suggestion.id', $jago->id);
 });
 
 it('menolak respons provider yang bukan JSON dengan error aman', function () {
@@ -493,7 +493,7 @@ it('menggunakan fallback kategori deterministik hanya untuk kategori aktif milik
     ]));
 
     $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
-        'transcript' => 'Menerima gaji dua puluh ribu',
+        'transcript' => 'Bayar parkir dua puluh ribu',
     ])->assertOk()
         ->assertJsonPath('data.draft.category_id', null)
         ->assertJsonPath('data.draft.category_name', null);
@@ -530,3 +530,75 @@ it('mengembalikan 503 tanpa memanggil provider jika API key tidak tersedia', fun
 
     Http::assertNothingSent();
 });
+
+it('memproses transkrip kopi di dompet uang darurat dengan tepat tanpa menjadikan dompet sebagai merchant', function () {
+    $user = User::factory()->create();
+    $category = voiceParseCategory($user, 'Makan & Minum', 'expense');
+    $uangDarurat = voiceParseWallet($user, 'Uang Darurat');
+    voiceParseWallet($user, 'Dompet Utama');
+    voiceParseWallet($user, 'Uang Tunai');
+
+    fakeVoiceParseProvider(voiceParseAiResponse([
+        'transaction_type' => 'expense',
+        'merchant' => 'Dompet Uang Darurat',
+        'merchant_source' => 'explicit',
+        'merchant_confidence' => 0.92,
+        'category_id' => $category->id,
+        'category_confidence' => 0.93,
+        'wallet_id' => $uangDarurat->id,
+        'wallet_confidence' => 0.98,
+    ]));
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Hari ini saya beli kopi Rp25.000 di dompet uang darurat.',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.draft.transaction_type', 'expense')
+        ->assertJsonPath('data.draft.amount', 25000)
+        ->assertJsonPath('data.draft.transaction_date', Carbon::now('Asia/Jakarta')->toDateString())
+        ->assertJsonPath('data.draft.wallet_id', $uangDarurat->id)
+        ->assertJsonPath('data.draft.wallet_name', 'Uang Darurat')
+        ->assertJsonPath('data.draft.merchant', null)
+        ->assertJsonPath('data.draft.category_id', $category->id)
+        ->assertJsonPath('data.draft.missing_fields', []);
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan 503 saat koneksi atau SSL ke provider Gemini gagal', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::failedConnection(
+            'cURL error 60: SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)',
+        ),
+    ]);
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ]);
+
+    $response->assertStatus(503)
+        ->assertJsonPath('message', 'Layanan pemrosesan transkrip tidak dapat dihubungi. Silakan coba lagi.');
+    expect($response->getContent())->not->toContain('test-gemini-key')
+        ->and(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan 503 dengan pesan akses ditolak saat provider mengembalikan 401 atau 403', function (int $status) {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+            'error' => ['message' => 'API key not valid'],
+        ], $status),
+    ]);
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)->postJson('/api/smart-input/voice/parse', [
+        'transcript' => 'Beli kopi dua puluh ribu',
+    ]);
+
+    $response->assertStatus(503)
+        ->assertJsonPath('message', 'Konfigurasi atau akses Gemini tidak valid. Administrator perlu memeriksa GEMINI_API_KEY dan izin project.');
+    expect($response->getContent())->not->toContain('API key not valid')
+        ->and($response->getContent())->not->toContain('test-gemini-key')
+        ->and(Transaction::count())->toBe(0);
+})->with([401, 403]);

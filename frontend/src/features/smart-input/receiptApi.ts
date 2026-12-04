@@ -34,7 +34,7 @@ export async function optimizeReceiptImage(image: File): Promise<File> {
           if (blob.size <= 1_800_000) break
           quality -= 0.1
         }
-        if (!blob) return image
+        if (!blob || blob.size === 0) return image
         return new File([blob], 'receipt-optimized.jpg', {
           type: 'image/jpeg',
           lastModified: Date.now(),

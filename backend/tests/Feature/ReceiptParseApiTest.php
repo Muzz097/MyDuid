@@ -267,3 +267,73 @@ it('mengembalikan 503 tanpa memanggil provider jika Gemini belum dikonfigurasi',
 
     Http::assertNothingSent();
 });
+
+it('mengembalikan 503 saat koneksi atau SSL ke provider Gemini gagal pada struk', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::failedConnection(
+            'cURL error 60: SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)',
+        ),
+    ]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post('/api/smart-input/receipt/parse', [
+        'image' => receiptImageUpload(),
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(503)
+        ->assertJsonPath('message', 'Layanan pemrosesan struk tidak dapat dihubungi. Silakan coba lagi.');
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan 504 ketika provider Gemini timeout saat memproses struk', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::failedConnection(
+            'cURL error 28: Operation timed out after 60001 milliseconds',
+        ),
+    ]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post('/api/smart-input/receipt/parse', [
+        'image' => receiptImageUpload(),
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(504)
+        ->assertJsonPath('message', 'Layanan pemrosesan struk tidak merespons tepat waktu. Silakan coba lagi.');
+
+    expect(Transaction::count())->toBe(0);
+});
+
+it('mengembalikan 503 dengan pesan akses ditolak saat provider struk mengembalikan 401 atau 403', function (int $status) {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+            'error' => ['message' => 'private auth detail'],
+        ], $status),
+    ]);
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)->post('/api/smart-input/receipt/parse', [
+        'image' => receiptImageUpload(),
+    ], ['Accept' => 'application/json']);
+
+    $response->assertStatus(503)
+        ->assertJsonPath('message', 'Konfigurasi atau akses Gemini tidak valid. Administrator perlu memeriksa GEMINI_API_KEY dan izin project.');
+    expect($response->getContent())->not->toContain('private auth detail')
+        ->and($response->getContent())->not->toContain('test-gemini-key')
+        ->and(Transaction::count())->toBe(0);
+})->with([401, 403]);
+
+it('menolak respons struk provider yang bukan JSON dengan error aman tanpa menyimpan transaksi', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+            'candidates' => [['content' => ['parts' => [['text' => 'bukan json']]]]],
+        ]),
+    ]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post('/api/smart-input/receipt/parse', [
+        'image' => receiptImageUpload(),
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(502)
+        ->assertJsonPath('message', 'Respons layanan AI tidak valid. Silakan coba lagi.');
+
+    expect(Transaction::count())->toBe(0);
+});

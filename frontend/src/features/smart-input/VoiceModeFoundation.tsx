@@ -108,7 +108,13 @@ export function VoiceModeFoundation({
   const abortControllerRef = useRef<AbortController | null>(null)
   const stepTimerRef = useRef<number | null>(null)
   const savingGuardRef = useRef(false)
+  const finishingGuardRef = useRef(false)
+  const isActiveRef = useRef(isActive)
   const liveScrollRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
 
   const clearStepTimer = useCallback(() => {
     if (stepTimerRef.current !== null) {
@@ -136,6 +142,7 @@ export function VoiceModeFoundation({
       abortInFlightRequests()
       clearTransientAudio()
       savingGuardRef.current = false
+      finishingGuardRef.current = false
       setSaveError(null)
       setFallbackLiveText('')
     }
@@ -312,36 +319,49 @@ export function VoiceModeFoundation({
   }
 
   async function handleFinishRecording() {
+    if (finishingGuardRef.current) return
+    finishingGuardRef.current = true
     setStage('processing')
-    const [result, liveText] = await Promise.all([
-      stopRecording(),
-      liveTranscript.stop(),
-    ])
-    const finalLiveText =
-      fallbackLiveText.trim() ||
-      liveText.trim() ||
-      liveTranscript.finalText.trim()
-    setFallbackLiveText(finalLiveText)
 
-    if (finalLiveText) {
-      clearTransientAudio()
-      setTranscript({
-        transcript: finalLiveText,
-        language: 'id',
-        durationSeconds: null,
-        model: 'browser-speech',
-      })
-      await runParse(finalLiveText)
-      return
+    try {
+      const [result, liveText] = await Promise.all([
+        stopRecording(),
+        liveTranscript.stop(),
+      ])
+      if (!isActiveRef.current) return
+
+      const stoppedLiveText = liveText.trim()
+      const cachedLiveText = fallbackLiveText.trim()
+      const hookFinalText = liveTranscript.finalText.trim()
+      const finalLiveText =
+        stoppedLiveText &&
+        (!cachedLiveText || stoppedLiveText.length >= cachedLiveText.length)
+          ? stoppedLiveText
+          : cachedLiveText || stoppedLiveText || hookFinalText
+      setFallbackLiveText(finalLiveText)
+
+      if (finalLiveText) {
+        clearTransientAudio()
+        setTranscript({
+          transcript: finalLiveText,
+          language: 'id',
+          durationSeconds: null,
+          model: 'browser-speech',
+        })
+        await runParse(finalLiveText)
+        return
+      }
+      if (!result) {
+        setErrorMessage(
+          'Rekaman suara kosong atau gagal disimpan. Silakan coba rekam ulang.',
+        )
+        setStage('error')
+        return
+      }
+      await runTranscriptionAndParse(result)
+    } finally {
+      finishingGuardRef.current = false
     }
-    if (!result) {
-      setErrorMessage(
-        'Rekaman suara kosong atau gagal disimpan. Silakan coba rekam ulang.',
-      )
-      setStage('error')
-      return
-    }
-    await runTranscriptionAndParse(result)
   }
 
   function handleCancelRecording() {
