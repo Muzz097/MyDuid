@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\AiProvider;
 use App\Services\AiDiagnostics;
+use App\Services\GeminiProvider;
 use App\Services\OpenAiProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -18,8 +19,22 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(AiProvider::class, function ($app) {
+            $provider = strtolower(trim((string) config('ai.provider', 'gemini')));
+
+            if ($provider === 'gemini') {
+                return new GeminiProvider(
+                    apiKey: (string) config('ai.gemini.api_key', ''),
+                    model: (string) config('ai.gemini.model', ''),
+                    baseUrl: (string) config('ai.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'),
+                    timeout: (int) config('ai.request_timeout', 60),
+                    connectTimeout: (int) config('ai.connect_timeout', 10),
+                    maxOutputTokens: (int) config('ai.max_output_tokens', 800),
+                    diagnostics: $app->make(AiDiagnostics::class),
+                );
+            }
+
             return new OpenAiProvider(
-                configuredProvider: (string) config('ai.provider', 'openai'),
+                configuredProvider: $provider,
                 apiKey: (string) config('ai.openai.api_key', ''),
                 model: (string) config('ai.model', ''),
                 baseUrl: (string) config('ai.openai.base_url', 'https://api.openai.com/v1'),

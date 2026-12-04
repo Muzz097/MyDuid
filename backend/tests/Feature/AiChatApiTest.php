@@ -161,6 +161,73 @@ it('memanggil provider dan menyimpan pesan user serta jawaban assistant', functi
     });
 });
 
+it('memilih Gemini saat AI_PROVIDER dikonfigurasi sebagai gemini', function () {
+    config([
+        'ai.provider' => 'gemini',
+        'ai.gemini.api_key' => 'test-gemini-key',
+        'ai.gemini.model' => 'gemini-test',
+        'ai.gemini.base_url' => 'https://generativelanguage.googleapis.com/v1beta',
+    ]);
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'role' => 'model',
+                    'parts' => [['text' => 'Jawaban dari Gemini.']],
+                ],
+            ]],
+        ]),
+    ]);
+    $conversation = aiChatConversationFor($this->user);
+
+    $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+        'content' => 'Halo i-AI',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.assistant_message.content', 'Jawaban dari Gemini.')
+        ->assertJsonPath('data.assistant_message.metadata.provider', 'gemini')
+        ->assertJsonPath('data.assistant_message.metadata.model', 'gemini-test');
+
+    Http::assertSent(fn (ClientRequest $request) => $request->url()
+        === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent'
+        && $request->hasHeader('x-goog-api-key', 'test-gemini-key'));
+});
+
+it('gagal sebelum menyimpan pesan bila API key Gemini belum dikonfigurasi', function () {
+    config([
+        'ai.provider' => 'gemini',
+        'ai.gemini.api_key' => '',
+        'ai.gemini.model' => 'gemini-test',
+    ]);
+    $conversation = aiChatConversationFor($this->user);
+
+    $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+        'content' => 'Halo i-AI',
+    ])
+        ->assertStatus(503)
+        ->assertJsonPath('message', 'Layanan i-AI belum dikonfigurasi. Administrator perlu mengatur GEMINI_API_KEY.');
+
+    Http::assertNothingSent();
+    expect($conversation->messages()->count())->toBe(0);
+});
+
+it('mengembalikan error konfigurasi untuk provider yang tidak dikenal', function () {
+    config(['ai.provider' => 'custom-provider']);
+    $conversation = aiChatConversationFor($this->user);
+
+    $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+        'content' => 'Halo i-AI',
+    ])
+        ->assertStatus(503)
+        ->assertJsonPath(
+            'message',
+            "Provider AI 'custom-provider' belum didukung. Administrator perlu memeriksa AI_PROVIDER.",
+        );
+
+    Http::assertNothingSent();
+    expect($conversation->messages()->count())->toBe(0);
+});
+
 it('mengirim riwayat percakapan terbaru secara kronologis dan terbatas', function () {
     $conversation = aiChatConversationFor($this->user);
     $conversation->messages()->create(['role' => AiMessage::ROLE_USER, 'content' => 'Pesan lama satu']);

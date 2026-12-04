@@ -34,7 +34,7 @@ class OpenAiProvider implements AiProvider
     {
         if (strtolower(trim($this->configuredProvider)) !== $this->name()) {
             throw new AiChatException(
-                'Provider AI yang dikonfigurasi belum didukung. Hubungi administrator.',
+                "Provider AI '{$this->configuredProvider}' belum didukung. Administrator perlu memeriksa AI_PROVIDER.",
                 503,
             );
         }
