@@ -25,7 +25,7 @@ export function ChatMessageBubble({
   showAvatar = false,
   className,
 }: ChatMessageBubbleProps) {
-  if (message.role === 'system') {
+  if (message.role === 'system' || message.role === 'tool') {
     return (
       <div
         className={cn('flex justify-center px-2', className)}
@@ -33,9 +33,6 @@ export function ChatMessageBubble({
       >
         <p className="max-w-md rounded-full border border-line bg-muted/70 px-3.5 py-1.5 text-center text-[12px] leading-relaxed text-ink-soft">
           {message.content}
-          {message.isDemo ? (
-            <span className="ml-1 font-semibold text-ink-soft/80">· DEMO</span>
-          ) : null}
         </p>
       </div>
     )
@@ -65,12 +62,6 @@ export function ChatMessageBubble({
           isUser ? 'items-end' : 'items-start',
         )}
       >
-        {message.isDemo ? (
-          <span className="px-1 text-[10px] font-semibold tracking-wide text-ink-soft uppercase">
-            Data contoh
-          </span>
-        ) : null}
-
         <div
           className={cn(
             'rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-xs',
@@ -79,7 +70,6 @@ export function ChatMessageBubble({
               : 'rounded-bl-md border border-line bg-card text-ink',
           )}
         >
-          {/* Slot for future financial analysis / insight / draft cards */}
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
         </div>
 

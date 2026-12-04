@@ -1,12 +1,10 @@
-export type ChatRole = 'user' | 'assistant' | 'system'
+export type ChatRole = 'user' | 'assistant' | 'system' | 'tool'
 
 export type ChatMessage = {
   id: string
   role: ChatRole
   content: string
   createdAt: string
-  /** Explicit demo/example content for layout testing — never treat as live finance data. */
-  isDemo?: boolean
 }
 
 export type Conversation = {
@@ -15,8 +13,8 @@ export type Conversation = {
   updatedAt: string
   preview: string
   messages: ChatMessage[]
-  /** Seeded for UI layout only; not persisted or backend-backed. */
-  isDemo?: boolean
+  pinned: boolean
+  messageCount: number
 }
 
 export type ConversationGroupKey = 'today' | 'yesterday' | 'last7Days' | 'older'

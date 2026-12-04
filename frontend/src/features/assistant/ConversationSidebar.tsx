@@ -1,5 +1,6 @@
 import {
   MoreHorizontal,
+  Pin,
   Pencil,
   Plus,
   Search,
@@ -18,8 +19,15 @@ type ConversationSidebarProps = {
   onSearchChange: (value: string) => void
   onSelect: (id: string) => void
   onNewConversation: () => void
-  onRename: (id: string, title: string) => void
+  onRename: (id: string, title: string) => Promise<boolean>
   onDelete: (id: string) => void
+  onTogglePin: (id: string, pinned: boolean) => void
+  loading: boolean
+  loadingMore: boolean
+  listError: string | null
+  hasMore: boolean
+  busyConversationId: string | null
+  onLoadMore: () => void
   className?: string
 }
 
@@ -32,6 +40,13 @@ export function ConversationSidebar({
   onNewConversation,
   onRename,
   onDelete,
+  onTogglePin,
+  loading,
+  loadingMore,
+  listError,
+  hasMore,
+  busyConversationId,
+  onLoadMore,
   className,
 }: ConversationSidebarProps) {
   const searchId = useId()
@@ -67,14 +82,16 @@ export function ConversationSidebar({
     setRenameValue(currentTitle)
   }
 
-  function commitRename() {
+  async function commitRename() {
     if (!renamingId) return
-    onRename(renamingId, renameValue)
-    setRenamingId(null)
-    setRenameValue('')
+    if (await onRename(renamingId, renameValue)) {
+      setRenamingId(null)
+      setRenameValue('')
+    }
   }
 
   const hasConversations = groups.some((g) => g.conversations.length > 0)
+  const isSearching = searchQuery.trim().length > 0
 
   return (
     <aside
@@ -116,12 +133,25 @@ export function ConversationSidebar({
             )}
           />
         </div>
+        {loading && isSearching ? (
+          <p className="px-1 text-xs text-ink-soft" role="status">
+            Mencari percakapan…
+          </p>
+        ) : null}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        {!hasConversations ? (
+        {listError ? (
+          <p className="px-2 py-6 text-center text-sm text-danger-700 dark:text-danger-300" role="alert">
+            {listError}
+          </p>
+        ) : loading && !hasConversations ? (
+          <p className="px-2 py-6 text-center text-sm text-ink-soft" role="status">
+            Memuat percakapan…
+          </p>
+        ) : !hasConversations ? (
           <p className="px-2 py-6 text-center text-sm text-ink-soft">
-            {searchQuery.trim()
+            {isSearching
               ? 'Tidak ada percakapan yang cocok.'
               : 'Belum ada riwayat. Mulai percakapan baru.'}
           </p>
@@ -208,7 +238,13 @@ export function ConversationSidebar({
                                 {conversation.title}
                               </span>
                               <span className="mt-0.5 block truncate text-xs text-ink-soft">
-                                {conversation.isDemo ? 'CONTOH · ' : ''}
+                                {conversation.pinned ? (
+                                  <Pin
+                                    size={12}
+                                    className="mr-1 inline text-brand-600 dark:text-brand-400"
+                                    aria-label="Disematkan"
+                                  />
+                                ) : null}
                                 {conversation.preview}
                               </span>
                             </button>
@@ -246,7 +282,25 @@ export function ConversationSidebar({
                                   <button
                                     type="button"
                                     role="menuitem"
-                                    className="flex min-h-11 w-full items-center gap-2 px-3 text-sm text-ink transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-inset"
+                                    disabled={busyConversationId === conversation.id}
+                                    className="flex min-h-11 w-full items-center gap-2 px-3 text-sm text-ink transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-inset disabled:opacity-50"
+                                    onClick={() => {
+                                      setMenuId(null)
+                                      onTogglePin(conversation.id, !conversation.pinned)
+                                    }}
+                                  >
+                                    <Pin
+                                      size={15}
+                                      strokeWidth={1.75}
+                                      aria-hidden
+                                    />
+                                    {conversation.pinned ? 'Lepas sematan' : 'Sematkan'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={busyConversationId === conversation.id}
+                                    className="flex min-h-11 w-full items-center gap-2 px-3 text-sm text-ink transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-inset disabled:opacity-50"
                                     onClick={() =>
                                       beginRename(
                                         conversation.id,
@@ -264,6 +318,7 @@ export function ConversationSidebar({
                                   <button
                                     type="button"
                                     role="menuitem"
+                                    disabled={busyConversationId === conversation.id}
                                     className="flex min-h-11 w-full items-center gap-2 px-3 text-sm text-danger-500 transition hover:bg-danger-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-inset"
                                     onClick={() => {
                                       setMenuId(null)
@@ -290,6 +345,20 @@ export function ConversationSidebar({
             ))}
           </div>
         )}
+        {hasMore && !listError ? (
+          <div className="px-2 pt-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              loading={loadingMore}
+              disabled={loadingMore || loading}
+              onClick={onLoadMore}
+            >
+              Muat percakapan lainnya
+            </Button>
+          </div>
+        ) : null}
       </div>
     </aside>
   )

@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react'
+import { Button } from '@/components/ui/Button'
 import { ChatMessageBubble } from '@/features/assistant/ChatMessageBubble'
-import { TypingIndicator } from '@/features/assistant/TypingIndicator'
 import type { ChatMessage } from '@/features/assistant/types'
 import { cn } from '@/lib/cn'
 
 type ChatMessageListProps = {
   messages: ChatMessage[]
-  showTyping?: boolean
+  hasOlderMessages?: boolean
+  loadingOlderMessages?: boolean
+  onLoadOlderMessages?: () => void
   className?: string
 }
 
@@ -23,14 +25,24 @@ function shouldShowAvatar(
 
 export function ChatMessageList({
   messages,
-  showTyping = false,
+  hasOlderMessages = false,
+  loadingOlderMessages = false,
+  onLoadOlderMessages,
   className,
 }: ChatMessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null)
+  const lastMessageId = messages.at(-1)?.id ?? null
+  const previousLastMessageId = useRef<string | null>(null)
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages, showTyping])
+    if (
+      lastMessageId !== null &&
+      lastMessageId !== previousLastMessageId.current
+    ) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }
+    previousLastMessageId.current = lastMessageId
+  }, [lastMessageId])
 
   return (
     <div
@@ -40,6 +52,20 @@ export function ChatMessageList({
       aria-relevant="additions"
       aria-label="Daftar pesan percakapan"
     >
+      {hasOlderMessages && onLoadOlderMessages ? (
+        <div className="flex justify-center">
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={loadingOlderMessages}
+            disabled={loadingOlderMessages}
+            onClick={onLoadOlderMessages}
+          >
+            Muat pesan yang lebih lama
+          </Button>
+        </div>
+      ) : null}
+
       {messages.map((message, index) => (
         <ChatMessageBubble
           key={message.id}
@@ -48,7 +74,6 @@ export function ChatMessageList({
         />
       ))}
 
-      {showTyping ? <TypingIndicator /> : null}
       <div ref={endRef} />
     </div>
   )
