@@ -8,11 +8,18 @@ function xsrf(): string {
 export class ApiError extends Error {
   public status: number
   public errors?: Record<string, string[]>
+  public data?: unknown
 
-  constructor(status: number, message: string, errors?: Record<string, string[]>) {
+  constructor(
+    status: number,
+    message: string,
+    errors?: Record<string, string[]>,
+    data?: unknown,
+  ) {
     super(message)
     this.status = status
     this.errors = errors
+    this.data = data
   }
 }
 
@@ -45,6 +52,6 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
   }
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, body.message ?? 'Terjadi kesalahan', body.errors)
+  if (!res.ok) throw new ApiError(res.status, body.message ?? 'Terjadi kesalahan', body.errors, body.data)
   return body as T
 }

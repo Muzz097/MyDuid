@@ -10,7 +10,7 @@ import {
 import { useEffect, useId, useRef, useState } from 'react'
 import { IconButton } from '@/components/ui/IconButton'
 import { AssistantAvatar } from '@/features/assistant/AssistantAvatar'
-import { IAI_NAME, IAI_STATUS_OFFLINE } from '@/features/assistant/constants'
+import { IAI_NAME, IAI_STATUS_READY } from '@/features/assistant/constants'
 import type { Conversation } from '@/features/assistant/types'
 import { cn } from '@/lib/cn'
 
@@ -106,7 +106,7 @@ export function AssistantHeader({
             ) : null}
           </div>
           <p className="truncate text-xs text-ink-soft">
-            {activeConversation ? activeConversation.title : IAI_STATUS_OFFLINE}
+            {activeConversation ? activeConversation.title : IAI_STATUS_READY}
           </p>
         </div>
       </div>

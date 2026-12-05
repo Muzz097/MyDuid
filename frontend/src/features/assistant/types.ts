@@ -1,10 +1,16 @@
 export type ChatRole = 'user' | 'assistant' | 'system' | 'tool'
 
+export type ChatMessageStatus = 'sending' | 'sent' | 'failed'
+
 export type ChatMessage = {
   id: string
   role: ChatRole
   content: string
   createdAt: string
+  clientMessageId?: string
+  status?: ChatMessageStatus
+  errorMessage?: string
+  persisted?: boolean
 }
 
 export type Conversation = {

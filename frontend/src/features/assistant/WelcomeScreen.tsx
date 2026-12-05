@@ -10,12 +10,14 @@ import { cn } from '@/lib/cn'
 type WelcomeScreenProps = {
   userName?: string | null
   onSelectQuestion: (question: string) => void
+  disabled?: boolean
   className?: string
 }
 
 export function WelcomeScreen({
   userName,
   onSelectQuestion,
+  disabled = false,
   className,
 }: WelcomeScreenProps) {
   const firstName = userName?.trim().split(/\s+/)[0] || 'Kawan'
@@ -37,13 +39,14 @@ export function WelcomeScreen({
           Halo, {firstName}
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-ink-soft sm:text-[15px]">
-          Saya {IAI_NAME}, {IAI_TAGLINE.toLowerCase()}. Tanyakan soal
-          pengeluaran, kondisi keuangan, rencana tabungan, atau simulasi
-          pembelian — dalam bahasa yang sederhana.
+          Saya {IAI_NAME}, {IAI_TAGLINE.toLowerCase()}. Tanyakan konsep
+          keuangan pribadi, tips mengatur anggaran, atau cara mulai menabung —
+          dalam bahasa yang sederhana.
         </p>
         <p className="mt-2 text-xs leading-relaxed text-ink-soft/90">
-          Belum ada analisis otomatis dari data akunmu di tahap ini. Pilih
-          pertanyaan di bawah untuk mulai menyusun pesan.
+          Saat ini {IAI_NAME} belum mengakses data transaksi, saldo dompet, atau
+          anggaran akunmu. Pilih pertanyaan di bawah untuk langsung memulai
+          percakapan.
         </p>
       </div>
 
@@ -56,6 +59,7 @@ export function WelcomeScreen({
             <SuggestedQuestionCard
               key={item.id}
               question={item}
+              disabled={disabled}
               onSelect={onSelectQuestion}
             />
           ))}

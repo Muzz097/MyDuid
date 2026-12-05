@@ -64,7 +64,7 @@ export function ChatComposer({
           ref={textareaRef}
           id="iai-composer-input"
           rows={1}
-          maxLength={10000}
+          maxLength={4000}
           value={value}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}

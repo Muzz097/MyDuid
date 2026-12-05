@@ -1,3 +1,4 @@
+import { AlertCircle, RotateCcw } from 'lucide-react'
 import { AssistantAvatar } from '@/features/assistant/AssistantAvatar'
 import type { ChatMessage } from '@/features/assistant/types'
 import { cn } from '@/lib/cn'
@@ -5,6 +6,8 @@ import { cn } from '@/lib/cn'
 type ChatMessageBubbleProps = {
   message: ChatMessage
   showAvatar?: boolean
+  onRetry?: (messageId: string) => void
+  retryDisabled?: boolean
   className?: string
 }
 
@@ -23,6 +26,8 @@ function formatTime(iso: string): string {
 export function ChatMessageBubble({
   message,
   showAvatar = false,
+  onRetry,
+  retryDisabled = false,
   className,
 }: ChatMessageBubbleProps) {
   if (message.role === 'system' || message.role === 'tool') {
@@ -39,6 +44,8 @@ export function ChatMessageBubble({
   }
 
   const isUser = message.role === 'user'
+  const isSending = isUser && message.status === 'sending'
+  const isFailed = isUser && message.status === 'failed'
 
   return (
     <div
@@ -68,17 +75,44 @@ export function ChatMessageBubble({
             isUser
               ? 'rounded-br-md bg-brand-500 text-white'
               : 'rounded-bl-md border border-line bg-card text-ink',
+            isSending && 'opacity-85',
+            isFailed && 'ring-1 ring-danger-400/70',
           )}
         >
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
         </div>
 
-        <time
-          dateTime={message.createdAt}
-          className="px-1 text-[11px] text-ink-soft tabular-nums"
-        >
-          {formatTime(message.createdAt)}
-        </time>
+        <div className="flex items-center gap-2 px-1 text-[11px] text-ink-soft">
+          <time dateTime={message.createdAt} className="tabular-nums">
+            {formatTime(message.createdAt)}
+          </time>
+          {isSending ? <span>· Mengirim…</span> : null}
+        </div>
+
+        {isFailed ? (
+          <div
+            className="flex flex-wrap items-center justify-end gap-2 rounded-[var(--radius-control)] border border-danger-300 bg-danger-50 px-2.5 py-1.5 text-xs text-danger-700 dark:border-danger-700 dark:bg-danger-950/30 dark:text-danger-300"
+            role="alert"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <AlertCircle size={14} strokeWidth={1.75} aria-hidden />
+              <span>
+                {message.errorMessage ?? 'Pesan gagal diproses.'}
+              </span>
+            </span>
+            {onRetry ? (
+              <button
+                type="button"
+                disabled={retryDisabled}
+                onClick={() => onRetry(message.id)}
+                className="inline-flex min-h-8 items-center gap-1 rounded-[var(--radius-control)] bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-xs transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:pointer-events-none disabled:opacity-50"
+              >
+                <RotateCcw size={12} strokeWidth={2} aria-hidden />
+                Coba lagi
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   )

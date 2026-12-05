@@ -10,10 +10,10 @@ export const IAI_STATUS_READY = 'Siap membantu memahami keuanganmu'
 export const IAI_STATUS_OFFLINE = 'Balasan belum terhubung'
 
 export type SuggestedQuestionCategory =
-  | 'analisis'
-  | 'kondisi'
+  | 'umum'
+  | 'pengelolaan'
+  | 'tabungan'
   | 'perencanaan'
-  | 'simulasi'
 
 export type SuggestedQuestion = {
   id: string
@@ -24,27 +24,27 @@ export type SuggestedQuestion = {
 
 export const SUGGESTED_QUESTIONS: SuggestedQuestion[] = [
   {
-    id: 'analisis-1',
-    category: 'analisis',
-    categoryLabel: 'Analisis',
-    question: 'Apa pengeluaran terbesarku bulan ini?',
+    id: 'umum-1',
+    category: 'umum',
+    categoryLabel: 'Mulai',
+    question: 'Halo i-AI, apa yang bisa kamu bantu?',
   },
   {
-    id: 'kondisi-1',
-    category: 'kondisi',
-    categoryLabel: 'Kondisi keuangan',
-    question: 'Bagaimana kondisi keuanganku saat ini?',
+    id: 'pengelolaan-1',
+    category: 'pengelolaan',
+    categoryLabel: 'Pengelolaan',
+    question: 'Bagaimana cara mengatur keuangan pribadi?',
+  },
+  {
+    id: 'tabungan-1',
+    category: 'tabungan',
+    categoryLabel: 'Tabungan',
+    question: 'Apa tips sederhana untuk mulai menabung?',
   },
   {
     id: 'perencanaan-1',
     category: 'perencanaan',
     categoryLabel: 'Perencanaan',
-    question: 'Bantu aku merencanakan tabungan.',
-  },
-  {
-    id: 'simulasi-1',
-    category: 'simulasi',
-    categoryLabel: 'Simulasi',
-    question: 'Apakah aku mampu membeli barang seharga Rp450.000?',
+    question: 'Bantu aku membuat rencana keuangan sederhana.',
   },
 ]

@@ -1,5 +1,7 @@
 import { api } from '@/lib/api'
 import type {
+  AiChatRequest,
+  AiChatResponse,
   ConversationDetailResponse,
   ConversationResource,
   MessageResource,
@@ -23,10 +25,13 @@ export function listConversations(search: string, page = 1) {
   )
 }
 
-export function createConversation(message: string) {
+export function createConversation(message?: string) {
+  const payload =
+    message && message.trim().length > 0 ? { message: message.trim() } : {}
+
   return api<ResourceResponse<ConversationResource>>(CONVERSATIONS_PATH, {
     method: 'POST',
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(payload),
   })
 }
 
@@ -47,6 +52,25 @@ export function sendConversationMessage(id: string, content: string) {
     {
       method: 'POST',
       body: JSON.stringify({ content }),
+    },
+  )
+}
+
+export function sendChatMessage(
+  id: string,
+  content: string,
+  clientMessageId?: string,
+) {
+  const payload: AiChatRequest = {
+    content,
+    ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+  }
+
+  return api<AiChatResponse>(
+    `${CONVERSATIONS_PATH}/${encodeURIComponent(id)}/chat`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
     },
   )
 }

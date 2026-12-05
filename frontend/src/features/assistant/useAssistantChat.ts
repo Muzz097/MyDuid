@@ -6,10 +6,11 @@ import {
   getConversation,
   listConversations,
   renameConversation as renameConversationRequest,
-  sendConversationMessage,
+  sendChatMessage,
   setConversationPinned,
 } from '@/features/assistant/conversationApi'
 import type {
+  AiChatErrorData,
   ConversationDetailResponse,
   ConversationResource,
   MessageResource,
@@ -43,12 +44,76 @@ function mapConversation(resource: ConversationResource): Conversation {
 }
 
 function mapMessage(resource: MessageResource): ChatMessage {
+  const clientMessageId =
+    resource.metadata &&
+    typeof resource.metadata.client_message_id === 'string'
+      ? resource.metadata.client_message_id
+      : undefined
+
   return {
     id: String(resource.id),
     role: resource.role,
     content: resource.content,
     createdAt: resource.created_at,
+    clientMessageId,
+    status: 'sent',
+    persisted: true,
   }
+}
+
+function createClientMessageId(): string {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return `msg_${crypto.randomUUID()}`
+  }
+  return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+function extractPersistedUserMessage(error: unknown): MessageResource | null {
+  if (!(error instanceof ApiError) || !error.data || typeof error.data !== 'object') {
+    return null
+  }
+  const data = error.data as AiChatErrorData
+  if (
+    data.user_message &&
+    typeof data.user_message.id === 'number' &&
+    typeof data.user_message.content === 'string'
+  ) {
+    return data.user_message
+  }
+  return null
+}
+
+function chatErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return 'Terjadi kendala saat menghubungi i-AI. Silakan coba lagi.'
+  }
+
+  if (error.status === 0) return error.message
+  if (error.status === 401) return 'Sesi berakhir. Silakan masuk kembali.'
+  if (error.status === 403) return 'Anda tidak memiliki akses ke percakapan ini.'
+  if (error.status === 404) return 'Percakapan tidak ditemukan atau sudah dihapus.'
+  if (error.status === 422) {
+    const validationMessage = Object.values(error.errors ?? {})
+      .flat()
+      .find((message) => message.trim().length > 0)
+    return validationMessage ?? 'Pesan tidak valid. Periksa kembali isi pesan Anda.'
+  }
+  if (error.status === 429) {
+    return 'Batas penggunaan i-AI sedang tercapai. Silakan coba lagi beberapa saat lagi.'
+  }
+  if (error.status === 503) {
+    return error.message || 'Layanan i-AI sedang tidak tersedia. Silakan coba lagi nanti.'
+  }
+  if (error.status === 504) {
+    return 'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.'
+  }
+  if (error.status >= 500) {
+    return 'Layanan i-AI sedang mengalami gangguan. Silakan coba lagi.'
+  }
+  return 'Terjadi kendala saat memproses pesan. Silakan coba lagi.'
 }
 
 function mapDetail(response: ConversationDetailResponse): Conversation {
@@ -491,130 +556,225 @@ export function useAssistantChat(userId: number | null) {
     [],
   )
 
-  const applySuggestedQuestion = useCallback(
-    (question: string) => {
-      setDraft(question)
-      setActionError(null)
-      setComposerNotice(null)
-      focusComposer()
+  const executeChatTurn = useCallback(
+    async (
+      conversationId: string,
+      targetMessageId: string,
+      content: string,
+      clientMessageId: string,
+    ) => {
+      try {
+        const response = await sendChatMessage(
+          conversationId,
+          content,
+          clientMessageId,
+        )
+        const updatedConv = mapConversation(response.data.conversation)
+        const userMessage: ChatMessage = {
+          ...mapMessage(response.data.user_message),
+          clientMessageId,
+          status: 'sent',
+          persisted: true,
+        }
+        const assistantMessage: ChatMessage = {
+          ...mapMessage(response.data.assistant_message),
+          status: 'sent',
+          persisted: true,
+        }
+
+        if (activeIdRef.current === conversationId) {
+          setActiveDetail((current) => {
+            if (!current || current.id !== conversationId) return current
+            const nextMessages = current.messages.map((item) =>
+              item.id === targetMessageId ||
+              (item.clientMessageId !== undefined &&
+                item.clientMessageId === clientMessageId)
+                ? userMessage
+                : item,
+            )
+            if (!nextMessages.some((item) => item.id === userMessage.id)) {
+              nextMessages.push(userMessage)
+            }
+            if (!nextMessages.some((item) => item.id === assistantMessage.id)) {
+              nextMessages.push(assistantMessage)
+            }
+            return {
+              ...current,
+              ...updatedConv,
+              messages: nextMessages,
+            }
+          })
+        }
+
+        setConversationsState((current) =>
+          updateConversation(current, updatedConv),
+        )
+        setSidebarOpen(false)
+        void refreshConversations()
+        focusComposer()
+      } catch (error) {
+        const friendlyError = chatErrorMessage(error)
+        const persistedUser = extractPersistedUserMessage(error)
+
+        if (activeIdRef.current === conversationId) {
+          setActiveDetail((current) => {
+            if (!current || current.id !== conversationId) return current
+            return {
+              ...current,
+              messages: current.messages.map((item) => {
+                if (
+                  item.id !== targetMessageId &&
+                  item.clientMessageId !== clientMessageId
+                ) {
+                  return item
+                }
+                if (persistedUser) {
+                  return {
+                    ...mapMessage(persistedUser),
+                    clientMessageId,
+                    status: 'failed',
+                    errorMessage: friendlyError,
+                    persisted: true,
+                  }
+                }
+                return {
+                  ...item,
+                  clientMessageId,
+                  status: 'failed',
+                  errorMessage: friendlyError,
+                  persisted: item.persisted ?? false,
+                }
+              }),
+            }
+          })
+        }
+
+        if (persistedUser) {
+          void refreshConversations()
+        }
+      }
     },
-    [focusComposer],
+    [focusComposer, refreshConversations],
   )
 
-  const sendDraft = useCallback(async () => {
-    const text = draft.trim()
-    if (!text || sendLockRef.current || userId === null) return
-    if (text.length > 10000) {
-      setActionError('Pesan maksimal 10000 karakter.')
-      return
-    }
-
-    sendLockRef.current = true
-    let shouldRefreshConversations = false
-    setSending(true)
-    setActionError(null)
-    setComposerNotice(null)
-
-    try {
-      let id = activeIdRef.current
-      if (id === null) {
-        const createdResponse = await createConversationRequest(text)
-        const created = mapConversation(createdResponse.data)
-        id = created.id
-        activeIdRef.current = id
-        setActiveIdState(id)
-        setConversationsState((current) => updateConversation(current, created))
-        setDraft('')
-        setComposerNotice('Pesan berhasil disimpan. i-AI belum terhubung.')
-        setDetailLoading(true)
-        setDetailError(null)
-
-        const detailRequestId = ++detailRequestRef.current
-        try {
-          const detailResponse = await getConversation(id)
-          if (
-            detailRequestId === detailRequestRef.current &&
-            activeIdRef.current === id
-          ) {
-            const detail = mapDetail(detailResponse)
-            setActiveDetail(detail)
-            setMessagePagination({
-              currentPage: detailResponse.meta.messages.current_page,
-              lastPage: detailResponse.meta.messages.last_page,
-              hasMore: detailResponse.meta.messages.has_more,
-            })
-            setConversationsState((current) =>
-              updateConversation(current, { ...detail, messages: [] }),
-            )
-          }
-        } catch {
-          if (
-            detailRequestId === detailRequestRef.current &&
-            activeIdRef.current === id
-          ) {
-            setDetailError(
-              'Pesan sudah tersimpan, tetapi riwayat belum dapat dimuat. Coba muat ulang percakapan.',
-            )
-          }
-        } finally {
-          if (
-            detailRequestId === detailRequestRef.current &&
-            activeIdRef.current === id
-          ) {
-            setDetailLoading(false)
-          }
-        }
-      } else {
-        shouldRefreshConversations = true
-        const response = await sendConversationMessage(id, text)
-        const message = mapMessage(response.data)
-        setActiveDetail((current) => {
-          if (!current || current.id !== id) return current
-          if (current.messages.some((item) => item.id === message.id)) return current
-          return {
-            ...current,
-            title:
-              current.messageCount === 0
-                ? text.length > 60
-                  ? `${text.slice(0, 59).trim()}…`
-                  : text
-                : current.title,
-            preview: text,
-            updatedAt: message.createdAt,
-            messageCount: current.messageCount + 1,
-            messages: [...current.messages, message],
-          }
-        })
-        setConversationsState((current) => {
-          const existing = current.find((conversation) => conversation.id === id)
-          if (!existing) return current
-          return updateConversation(current, {
-            ...existing,
-            title:
-              existing.messageCount === 0
-                ? text.length > 60
-                  ? `${text.slice(0, 59).trim()}…`
-                  : text
-                : existing.title,
-            preview: text,
-            updatedAt: message.createdAt,
-            messageCount: existing.messageCount + 1,
-          })
-        })
-        setDraft('')
-        setComposerNotice('Pesan berhasil disimpan. i-AI belum terhubung.')
+  const sendMessage = useCallback(
+    async (rawContent: string, options?: { clearDraft?: boolean }) => {
+      const text = rawContent.trim()
+      if (!text || sendLockRef.current || userId === null) return
+      if (text.length > 4000) {
+        setActionError('Pesan maksimal 4000 karakter.')
+        return
       }
 
-      setSidebarOpen(false)
-      if (shouldRefreshConversations) void refreshConversations()
-      focusComposer()
-    } catch (error) {
-      setActionError(errorMessage(error))
-    } finally {
-      sendLockRef.current = false
-      setSending(false)
-    }
-  }, [draft, focusComposer, refreshConversations, userId])
+      sendLockRef.current = true
+      setSending(true)
+      setActionError(null)
+      setComposerNotice(null)
+
+      const clientMessageId = createClientMessageId()
+      const optimisticMessage: ChatMessage = {
+        id: clientMessageId,
+        role: 'user',
+        content: text,
+        createdAt: new Date().toISOString(),
+        clientMessageId,
+        status: 'sending',
+        persisted: false,
+      }
+
+      try {
+        let id = activeIdRef.current
+        if (id === null) {
+          const createdResponse = await createConversationRequest()
+          const created = mapConversation(createdResponse.data)
+          id = created.id
+          activeIdRef.current = id
+          setActiveIdState(id)
+          setDetailError(null)
+          setDetailLoading(false)
+          setMessagePagination({ currentPage: 1, lastPage: 1, hasMore: false })
+          setActiveDetail({
+            ...created,
+            messages: [optimisticMessage],
+          })
+          setConversationsState((current) => updateConversation(current, created))
+        } else {
+          setActiveDetail((current) => {
+            if (!current || current.id !== id) return current
+            return {
+              ...current,
+              messages: [...current.messages, optimisticMessage],
+            }
+          })
+        }
+
+        if (options?.clearDraft) {
+          setDraft('')
+        }
+
+        await executeChatTurn(id, optimisticMessage.id, text, clientMessageId)
+      } catch (error) {
+        setActionError(chatErrorMessage(error))
+      } finally {
+        sendLockRef.current = false
+        setSending(false)
+      }
+    },
+    [executeChatTurn, userId],
+  )
+
+  const sendDraft = useCallback(
+    () => sendMessage(draft, { clearDraft: true }),
+    [draft, sendMessage],
+  )
+
+  const sendSuggestedQuestion = useCallback(
+    (question: string) => sendMessage(question),
+    [sendMessage],
+  )
+
+  const retryMessage = useCallback(
+    async (messageId: string) => {
+      const id = activeIdRef.current
+      if (!id || sendLockRef.current || userId === null) return
+
+      const target = activeDetail?.id === id
+        ? activeDetail.messages.find((item) => item.id === messageId)
+        : undefined
+      if (!target || target.status !== 'failed') return
+
+      const clientMessageId = target.clientMessageId ?? createClientMessageId()
+
+      sendLockRef.current = true
+      setSending(true)
+      setActionError(null)
+
+      setActiveDetail((current) => {
+        if (!current || current.id !== id) return current
+        return {
+          ...current,
+          messages: current.messages.map((item) =>
+            item.id === messageId
+              ? {
+                  ...item,
+                  clientMessageId,
+                  status: 'sending',
+                  errorMessage: undefined,
+                }
+              : item,
+          ),
+        }
+      })
+
+      try {
+        await executeChatTurn(id, messageId, target.content, clientMessageId)
+      } finally {
+        sendLockRef.current = false
+        setSending(false)
+      }
+    },
+    [activeDetail, executeChatTurn, userId],
+  )
 
   const conversationGroups = useMemo(
     () => groupConversations(conversations),
@@ -661,8 +821,9 @@ export function useAssistantChat(userId: number | null) {
     renameConversation,
     togglePinned,
     deleteConversation,
-    applySuggestedQuestion,
+    sendSuggestedQuestion,
     sendDraft,
+    retryMessage,
     focusComposer,
     retryActiveConversation: activeId
       ? () => void selectConversation(activeId)

@@ -51,3 +51,20 @@ export type ConversationDetailResponse = {
 export type ResourceResponse<T> = {
   data: T
 }
+
+export type AiChatRequest = {
+  content: string
+  client_message_id?: string
+}
+
+export type AiChatResponse = {
+  data: {
+    conversation: ConversationResource
+    user_message: MessageResource
+    assistant_message: MessageResource
+  }
+}
+
+export type AiChatErrorData = {
+  user_message?: MessageResource
+}

@@ -146,7 +146,10 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
           {!chat.activeId ? (
             <WelcomeScreen
               userName={user?.name}
-              onSelectQuestion={chat.applySuggestedQuestion}
+              disabled={chat.sending}
+              onSelectQuestion={(question) =>
+                void chat.sendSuggestedQuestion(question)
+              }
             />
           ) : chat.detailLoading ? (
             <div
@@ -174,9 +177,12 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
               <ChatMessageList
                 conversationId={chat.activeId ?? ''}
                 messages={chat.activeConversation.messages}
+                isTyping={chat.sending}
                 hasOlderMessages={chat.hasOlderMessages}
                 loadingOlderMessages={chat.olderMessagesLoading}
                 onLoadOlderMessages={() => void chat.loadOlderMessages()}
+                onRetryMessage={(messageId) => void chat.retryMessage(messageId)}
+                retryingDisabled={chat.sending}
                 scrollContainerRef={messageScrollContainerRef}
               />
             </div>
