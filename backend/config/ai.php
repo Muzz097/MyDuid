@@ -43,6 +43,21 @@ return [
 
     'rate_limit_per_minute' => (int) env('AI_RATE_LIMIT_PER_MINUTE', 20),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Financial Tool Calling
+    |--------------------------------------------------------------------------
+    |
+    | Safety ceiling for one chat turn. The orchestrator clamps these values,
+    | so configuration can only lower the hard limits, never raise them.
+    |
+    */
+
+    'tool_calling' => [
+        'max_rounds' => (int) env('AI_TOOL_CALLING_MAX_ROUNDS', 3),
+        'max_calls' => (int) env('AI_TOOL_CALLING_MAX_CALLS', 5),
+    ],
+
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),

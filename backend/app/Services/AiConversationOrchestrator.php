@@ -3,20 +3,32 @@
 namespace App\Services;
 
 use App\Contracts\AiProvider;
+use App\Contracts\AiToolCallingProvider;
 use App\Exceptions\AiChatException;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Support\Ai\AiChatResult;
 use App\Support\Ai\AiChatTurn;
+use App\Support\Ai\FinancialTools\FinancialToolRegistry;
+use App\Support\Ai\FinancialTools\RegistryToolExecutor;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class AiConversationOrchestrator
 {
+    /**
+     * Plafon keamanan function calling per giliran percakapan. Nilai dari
+     * konfigurasi tidak pernah boleh melebihi batas ini.
+     */
+    private const MAX_TOOL_ROUNDS = 3;
+
+    private const MAX_TOOL_CALLS = 5;
+
     public function __construct(
         private readonly AiProvider $provider,
         private readonly AiConversationService $conversations,
         private readonly AiSystemPrompt $systemPrompt,
+        private readonly FinancialToolRegistry $financialTools,
     ) {}
 
     /**
@@ -45,7 +57,7 @@ class AiConversationOrchestrator
         $messages = $this->conversations->contextMessages($conversation, $maxContextMessages);
 
         try {
-            $result = $this->provider->reply($this->systemPrompt->text(), $messages);
+            $result = $this->reply($conversation, $messages);
         } catch (AiChatException $exception) {
             // Beri tahu klien bahwa pesan pengguna sudah tersimpan.
             throw $exception->withUserMessage($userMessage);
@@ -54,6 +66,61 @@ class AiConversationOrchestrator
         $assistantMessage = $this->appendAssistantMessage($conversation, $userMessage, $result);
 
         return new AiChatTurn($userMessage, $assistantMessage, $conversation->refresh());
+    }
+
+    /**
+     * Minta jawaban ke provider. Provider yang mendukung tool calling
+     * menerima daftar tool dari registry beserta executor untuk pengguna
+     * pemilik percakapan; provider lain tetap memakai reply() teks biasa.
+     *
+     * @param  list<array{role: string, content: string}>  $messages
+     *
+     * @throws AiChatException
+     */
+    private function reply(AiConversation $conversation, array $messages): AiChatResult
+    {
+        $systemPrompt = $this->systemPrompt->text();
+
+        if (! $this->provider instanceof AiToolCallingProvider) {
+            return $this->provider->reply($systemPrompt, $messages);
+        }
+
+        // Identitas pengguna berasal dari percakapan milik pengguna terautentikasi
+        // (sudah dipastikan oleh controller dan policy), bukan dari argumen model.
+        $user = $conversation->user;
+        if ($user === null) {
+            Log::error('AI chat conversation owner is missing.', [
+                'service' => 'ai_chat',
+                'provider' => $this->provider->name(),
+                'conversation_id' => $conversation->getKey(),
+                'error_category' => 'conversation_owner_missing',
+            ]);
+
+            throw new AiChatException('Data percakapan tidak lengkap. Silakan coba lagi.', 500);
+        }
+
+        return $this->provider->replyWithTools(
+            $systemPrompt,
+            $messages,
+            $this->financialTools->definitions(),
+            new RegistryToolExecutor($user, $this->financialTools),
+            $this->toolCallMaxRounds(),
+            $this->toolCallMaxCalls(),
+        );
+    }
+
+    private function toolCallMaxRounds(): int
+    {
+        $configured = (int) config('ai.tool_calling.max_rounds', self::MAX_TOOL_ROUNDS);
+
+        return min(self::MAX_TOOL_ROUNDS, max(1, $configured));
+    }
+
+    private function toolCallMaxCalls(): int
+    {
+        $configured = (int) config('ai.tool_calling.max_calls', self::MAX_TOOL_CALLS);
+
+        return min(self::MAX_TOOL_CALLS, max(1, $configured));
     }
 
     /**

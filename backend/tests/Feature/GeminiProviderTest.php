@@ -1,10 +1,42 @@
 <?php
 
+use App\Contracts\AiToolExecutor;
 use App\Exceptions\AiChatException;
+use App\Exceptions\UnknownFinancialToolException;
 use App\Services\AiDiagnostics;
 use App\Services\GeminiProvider;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
+
+/**
+ * Executor palsu untuk menguji protokol function calling Gemini tanpa
+ * menyentuh registry atau database.
+ */
+class GeminiFcTestExecutor implements AiToolExecutor
+{
+    /** @var list<array{name: string, arguments: array<string, mixed>}> */
+    public array $calls = [];
+
+    /**
+     * @param  array<string, array<string, mixed>>  $results
+     * @param  array<string, Throwable>  $errors
+     */
+    public function __construct(
+        private readonly array $results = [],
+        private readonly array $errors = [],
+    ) {}
+
+    public function execute(string $name, array $arguments): array
+    {
+        $this->calls[] = ['name' => $name, 'arguments' => $arguments];
+
+        if (array_key_exists($name, $this->errors)) {
+            throw $this->errors[$name];
+        }
+
+        return $this->results[$name] ?? ['ok' => true];
+    }
+}
 
 beforeEach(function () {
     Http::preventStrayRequests();
@@ -158,3 +190,496 @@ it('rejects malformed or empty Gemini responses', function (mixed $payload) {
     'empty candidate' => [['candidates' => [['content' => ['parts' => []]]]]],
     'empty text' => [['candidates' => [['content' => ['parts' => [['text' => '   ']]]]]]],
 ]);
+
+/**
+ * Definisi tool provider-agnostic versi kecil untuk menguji terjemahan skema.
+ *
+ * @return list<array{name: string, description: string, parameters: array<string, mixed>}>
+ */
+function geminiFcDefinitions(): array
+{
+    return [
+        [
+            'name' => 'get_financial_summary',
+            'description' => 'Ringkasan keuangan pengguna.',
+            'parameters' => [
+                'type' => 'object',
+                'properties' => [
+                    'period' => ['type' => 'string', 'enum' => ['current_month', 'custom'], 'description' => 'Periode.'],
+                    'from' => ['type' => 'string', 'format' => 'date', 'description' => 'Tanggal mulai.'],
+                ],
+                'required' => ['period'],
+                'additionalProperties' => false,
+            ],
+        ],
+        [
+            'name' => 'get_recent_transactions',
+            'description' => 'Transaksi terbaru pengguna.',
+            'parameters' => [
+                'type' => 'object',
+                'properties' => [
+                    'period' => ['type' => 'string', 'enum' => ['current_month'], 'description' => 'Periode.'],
+                    'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10, 'description' => 'Jumlah transaksi.'],
+                ],
+                'required' => ['period'],
+                'additionalProperties' => false,
+            ],
+        ],
+    ];
+}
+
+/**
+ * @param  list<array{name: string, args: mixed, id?: string}>  $calls
+ * @return array<string, mixed>
+ */
+function geminiFcFunctionCallResponse(array $calls): array
+{
+    return [
+        'candidates' => [[
+            'content' => [
+                'role' => 'model',
+                'parts' => array_map(fn (array $call) => ['functionCall' => $call], $calls),
+            ],
+        ]],
+        'usageMetadata' => [
+            'promptTokenCount' => 10,
+            'candidatesTokenCount' => 5,
+            'totalTokenCount' => 15,
+        ],
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function geminiFcTextResponse(string $text): array
+{
+    return [
+        'candidates' => [[
+            'content' => [
+                'role' => 'model',
+                'parts' => [['text' => $text]],
+            ],
+        ]],
+        'usageMetadata' => [
+            'promptTokenCount' => 20,
+            'candidatesTokenCount' => 7,
+            'totalTokenCount' => 27,
+        ],
+    ];
+}
+
+/**
+ * Fake Gemini yang menyimpan setiap request berurutan. Respons diambil
+ * berdasarkan urutan request; respons terakhir dipakai bila daftar habis.
+ *
+ * @param  list<array<string, mixed>>  $responses
+ * @return ArrayObject<int, ClientRequest>
+ */
+function geminiFcFakeSequence(array $responses): ArrayObject
+{
+    $captured = new ArrayObject;
+
+    Http::fake(function (ClientRequest $request) use ($captured, $responses) {
+        $index = $captured->count();
+        $captured->append($request);
+
+        return Http::response($responses[$index] ?? $responses[array_key_last($responses)]);
+    });
+
+    return $captured;
+}
+
+/**
+ * @return list<array<string, mixed>>
+ */
+function geminiFcFunctionResponses(ClientRequest $request): array
+{
+    $collected = [];
+
+    foreach (($request->data()['contents'] ?? []) as $content) {
+        foreach (($content['parts'] ?? []) as $part) {
+            if (is_array($part) && is_array($part['functionResponse'] ?? null)) {
+                $collected[] = $part['functionResponse'];
+            }
+        }
+    }
+
+    return $collected;
+}
+
+it('sends translated function declarations with the first tool calling request', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([
+            ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month'], 'id' => 'call-1'],
+        ]),
+        geminiFcTextResponse('Jawaban final.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['income' => 1000]]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System prompt MyDuid',
+        [['role' => 'user', 'content' => 'Berapa pengeluaranku?']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect($result->content)->toBe('Jawaban final.')
+        ->and($requests)->toHaveCount(2);
+
+    $payload = $requests[0]->data();
+    $declarations = $payload['tools'][0]['functionDeclarations'];
+
+    expect(array_column($declarations, 'name'))->toBe(['get_financial_summary', 'get_recent_transactions']);
+
+    $summarySchema = $declarations[0]['parameters'];
+    expect($summarySchema['type'])->toBe('object')
+        ->and($summarySchema['required'])->toBe(['period'])
+        ->and($summarySchema['properties']['period']['enum'])->toBe(['current_month', 'custom'])
+        ->and($summarySchema['properties']['from']['format'])->toBe('date')
+        ->and(array_key_exists('additionalProperties', $summarySchema))->toBeFalse();
+
+    $limitSchema = $declarations[1]['parameters'];
+    expect($limitSchema['properties']['limit']['minimum'])->toBe(1)
+        ->and($limitSchema['properties']['limit']['maximum'])->toBe(10)
+        ->and(array_key_exists('additionalProperties', $limitSchema))->toBeFalse();
+
+    expect($payload['systemInstruction']['parts'][0]['text'])->toBe('System prompt MyDuid')
+        ->and($payload['generationConfig']['maxOutputTokens'])->toBe(250)
+        ->and($requests[0]->hasHeader('x-goog-api-key', 'test-gemini-key'))->toBeTrue()
+        ->and(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
+});
+
+it('executes a function call, sends the function response, and returns the final text', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([
+            ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month'], 'id' => 'call-1'],
+        ]),
+        geminiFcTextResponse('Pengeluaranmu bulan ini Rp330.000.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: [
+        'get_financial_summary' => ['expense' => 330000, 'has_data' => true],
+    ]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect($executor->calls)->toHaveCount(1)
+        ->and($executor->calls[0]['name'])->toBe('get_financial_summary')
+        ->and($executor->calls[0]['arguments'])->toBe(['period' => 'current_month'])
+        ->and($result->content)->toBe('Pengeluaranmu bulan ini Rp330.000.')
+        ->and($result->usage)->toBe([
+            'input_tokens' => 30,
+            'output_tokens' => 12,
+            'total_tokens' => 42,
+        ]);
+
+    $secondPayload = $requests[1]->data();
+    $contents = $secondPayload['contents'];
+
+    expect(count($contents))->toBe(3)
+        ->and($contents[1])->toBe([
+            'role' => 'model',
+            'parts' => [[
+                'functionCall' => ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month'], 'id' => 'call-1'],
+            ]],
+        ])
+        ->and($contents[2])->toBe([
+            'role' => 'user',
+            'parts' => [[
+                'functionResponse' => [
+                    'name' => 'get_financial_summary',
+                    'response' => ['result' => ['expense' => 330000, 'has_data' => true]],
+                    'id' => 'call-1',
+                ],
+            ]],
+        ])
+        ->and(isset($secondPayload['tools']))->toBeTrue();
+});
+
+it('executes multiple function calls from one response sequentially', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([
+            ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']],
+            ['name' => 'get_recent_transactions', 'args' => ['period' => 'current_month', 'limit' => 3]],
+        ]),
+        geminiFcTextResponse('Selesai.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: [
+        'get_financial_summary' => ['expense' => 1000],
+        'get_recent_transactions' => ['transactions' => []],
+    ]);
+
+    geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect(array_column($executor->calls, 'name'))->toBe(['get_financial_summary', 'get_recent_transactions']);
+
+    $functionResponses = geminiFcFunctionResponses($requests[1]);
+    expect($functionResponses)->toHaveCount(2)
+        ->and($functionResponses[0]['name'])->toBe('get_financial_summary')
+        ->and($functionResponses[1]['name'])->toBe('get_recent_transactions')
+        ->and($functionResponses[1]['response']['result'])->toBe(['transactions' => []]);
+});
+
+it('rejects unknown tool names with an error function response', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([['name' => 'delete_all_transactions', 'args' => []]]),
+        geminiFcTextResponse('Tool itu tidak tersedia.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(errors: [
+        'delete_all_transactions' => new UnknownFinancialToolException,
+    ]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Hapus semua transaksi']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    $functionResponses = geminiFcFunctionResponses($requests[1]);
+    expect($functionResponses)->toHaveCount(1)
+        ->and($functionResponses[0]['name'])->toBe('delete_all_transactions')
+        ->and($functionResponses[0]['response']['error']['message'])->toBe('Tool keuangan tidak dikenal.')
+        ->and($result->content)->toBe('Tool itu tidak tersedia.');
+});
+
+it('answers with an error function response when arguments are malformed', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([['name' => 'get_financial_summary', 'args' => '{not-json']]),
+        geminiFcTextResponse('Argumen tidak valid.'),
+    ]);
+    $executor = new GeminiFcTestExecutor;
+
+    geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect($executor->calls)->toHaveCount(0);
+
+    $functionResponses = geminiFcFunctionResponses($requests[1]);
+    expect($functionResponses)->toHaveCount(1)
+        ->and($functionResponses[0]['response']['error']['message'])->toContain('Argumen tool tidak valid');
+});
+
+it('turns unexpected tool failures into a safe error function response', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']]]),
+        geminiFcTextResponse('Data belum dapat diambil.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(errors: [
+        'get_financial_summary' => new RuntimeException('secret db detail'),
+    ]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    $functionResponses = geminiFcFunctionResponses($requests[1]);
+    expect($functionResponses)->toHaveCount(1)
+        ->and($functionResponses[0]['response']['error']['message'])->toBe('Tool keuangan gagal dijalankan. Silakan sampaikan bahwa data belum dapat diambil.')
+        ->and(str_contains(json_encode($functionResponses), 'secret db detail'))->toBeFalse()
+        ->and($result->content)->toBe('Data belum dapat diambil.');
+});
+
+it('fails safely when a function call has no name', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([['args' => ['period' => 'current_month']]]),
+    ]);
+    $executor = new GeminiFcTestExecutor;
+
+    expect(fn () => geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    ))->toThrow(AiChatException::class, 'Respons layanan i-AI tidak valid');
+
+    expect($executor->calls)->toHaveCount(0);
+    expect($requests)->toHaveCount(1);
+});
+
+it('maps a Gemini failure after a function response to a safe error', function () {
+    $captured = new ArrayObject;
+    Http::fake(function (ClientRequest $request) use ($captured) {
+        $captured->append($request);
+
+        if ($captured->count() === 1) {
+            return Http::response(geminiFcFunctionCallResponse([
+                ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']],
+            ]));
+        }
+
+        return Http::response(['error' => ['message' => 'internal provider detail']], 500);
+    });
+
+    $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['expense' => 1]]);
+
+    $exception = null;
+    try {
+        geminiProviderForTest()->replyWithTools(
+            'System',
+            [['role' => 'user', 'content' => 'Halo']],
+            geminiFcDefinitions(),
+            $executor,
+            3,
+            5,
+        );
+    } catch (AiChatException $caught) {
+        $exception = $caught;
+    }
+
+    expect($exception)->toBeInstanceOf(AiChatException::class)
+        ->and($exception->statusCode())->toBe(502)
+        ->and($exception->getMessage())->toBe('Layanan i-AI sedang bermasalah. Silakan coba lagi.')
+        ->and(str_contains($exception->getMessage(), 'internal provider detail'))->toBeFalse()
+        ->and($captured)->toHaveCount(2);
+});
+
+it('stops after the maximum rounds and requests a final answer without tools', function () {
+    $call = [['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']]];
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse($call),
+        geminiFcFunctionCallResponse($call),
+        geminiFcFunctionCallResponse($call),
+        geminiFcFunctionCallResponse($call),
+        geminiFcTextResponse('Jawaban final dari hasil yang sudah ada.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['expense' => 100]]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect($executor->calls)->toHaveCount(3)
+        ->and($requests)->toHaveCount(5)
+        ->and($result->content)->toBe('Jawaban final dari hasil yang sudah ada.');
+
+    $finalPayload = $requests[4]->data();
+    expect(array_key_exists('tools', $finalPayload))->toBeFalse();
+
+    $lastContent = $finalPayload['contents'][array_key_last($finalPayload['contents'])];
+    expect($lastContent['role'])->toBe('user')
+        ->and($lastContent['parts'][0]['text'])->toContain('Batas pemanggilan tool');
+
+    $functionResponses = geminiFcFunctionResponses($requests[4]);
+    $success = array_values(array_filter($functionResponses, fn (array $response) => isset($response['response']['result'])));
+    $errors = array_values(array_filter($functionResponses, fn (array $response) => isset($response['response']['error'])));
+
+    expect($success)->toHaveCount(3)
+        ->and($errors)->toHaveCount(1)
+        ->and($errors[0]['response']['error']['message'])->toContain('Batas pemanggilan tool');
+});
+
+it('stops after the maximum number of tool calls', function () {
+    $calls = [
+        ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']],
+        ['name' => 'get_recent_transactions', 'args' => ['period' => 'current_month']],
+    ];
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse($calls),
+        geminiFcFunctionCallResponse($calls),
+        geminiFcTextResponse('Sudah cukup segini.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: [
+        'get_financial_summary' => ['expense' => 1000],
+        'get_recent_transactions' => ['transactions' => []],
+    ]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        2,
+    );
+
+    expect($executor->calls)->toHaveCount(2)
+        ->and($requests)->toHaveCount(3)
+        ->and($result->content)->toBe('Sudah cukup segini.');
+
+    expect(array_key_exists('tools', $requests[2]->data()))->toBeFalse();
+
+    $functionResponses = geminiFcFunctionResponses($requests[2]);
+    $success = array_values(array_filter($functionResponses, fn (array $response) => isset($response['response']['result'])));
+    $errors = array_values(array_filter($functionResponses, fn (array $response) => isset($response['response']['error'])));
+
+    expect($success)->toHaveCount(2)
+        ->and($errors)->toHaveCount(2)
+        ->and($errors[0]['response']['error']['message'])->toContain('Batas pemanggilan tool');
+});
+
+it('fails safely when the model keeps calling tools after the final instruction', function () {
+    $call = [['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']]];
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse($call),
+        geminiFcFunctionCallResponse($call),
+        geminiFcFunctionCallResponse($call),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['expense' => 100]]);
+
+    expect(fn () => geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        1,
+        5,
+    ))->toThrow(AiChatException::class, 'Respons layanan i-AI tidak valid');
+
+    expect($executor->calls)->toHaveCount(1)
+        ->and($requests)->toHaveCount(3);
+});
+
+it('fails safely when a tool calling response has no valid candidate', function () {
+    geminiFcFakeSequence([
+        ['promptFeedback' => ['blockReason' => 'SAFETY']],
+    ]);
+    $executor = new GeminiFcTestExecutor;
+
+    expect(fn () => geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Halo']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    ))->toThrow(AiChatException::class, 'Respons layanan i-AI tidak valid');
+
+    expect($executor->calls)->toHaveCount(0);
+});
