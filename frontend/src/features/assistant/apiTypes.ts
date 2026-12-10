@@ -19,6 +19,85 @@ export type MessageResource = {
   updated_at: string
 }
 
+/**
+ * Kontrak insight finansial terstruktur (Task 4C). Seluruh angka dan referensi
+ * transaksi berasal dari financial tool backend, bukan dari teks model.
+ * Tersedia pada `assistant_message.metadata.insight` bila ada tool yang
+ * berhasil dijalankan. Kontrak ini disiapkan untuk kartu insight mendatang.
+ */
+export type InsightMetric = {
+  key: string
+  label: string
+  amount: number
+  currency: 'IDR'
+  unit: 'currency'
+  trend_percent: number | null
+  source_tool: string
+}
+
+export type InsightBreakdownItem = {
+  kind: 'category' | 'wallet'
+  label: string
+  amount: number
+  count?: number | null
+  share_percent?: number | null
+  income?: number | null
+  expense?: number | null
+  transfer_in?: number | null
+  transfer_out?: number | null
+  source_tool: string
+}
+
+export type InsightTransactionReference = {
+  type: 'transaction'
+  direction: 'income' | 'expense' | null
+  date: string
+  amount: number
+  notes: string | null
+  category: string | null
+  wallet: string | null
+  source_tool: string
+}
+
+export type InsightPeriod = {
+  key: string | null
+  label: string | null
+  from: string
+  to: string
+}
+
+export type InsightSource = {
+  tool: string
+  insight_type: string
+  period: InsightPeriod | null
+  record_count: number | null
+  has_data: boolean
+  metrics: InsightMetric[]
+  breakdown: InsightBreakdownItem[]
+  references: InsightTransactionReference[]
+}
+
+export type StructuredInsight = {
+  version: 1
+  type:
+    | 'financial_summary'
+    | 'category_breakdown'
+    | 'wallet_activity'
+    | 'largest_expense'
+    | 'recent_transactions'
+    | 'combined'
+  facts_origin: 'backend_financial_tools'
+  period: InsightPeriod | null
+  source_tools: string[]
+  record_count: number | null
+  has_data: boolean
+  metrics: InsightMetric[]
+  breakdown: InsightBreakdownItem[]
+  references: InsightTransactionReference[]
+  sources: InsightSource[]
+  interpretation: string
+}
+
 export type PaginationMeta = {
   current_page: number
   last_page: number

@@ -11,6 +11,7 @@ use App\Support\Ai\AiChatResult;
 use App\Support\Ai\AiChatTurn;
 use App\Support\Ai\FinancialTools\FinancialToolRegistry;
 use App\Support\Ai\FinancialTools\RegistryToolExecutor;
+use App\Support\Ai\Insights\StructuredInsightBuilder;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -29,6 +30,7 @@ class AiConversationOrchestrator
         private readonly AiConversationService $conversations,
         private readonly AiSystemPrompt $systemPrompt,
         private readonly FinancialToolRegistry $financialTools,
+        private readonly StructuredInsightBuilder $insights,
     ) {}
 
     /**
@@ -99,13 +101,21 @@ class AiConversationOrchestrator
             throw new AiChatException('Data percakapan tidak lengkap. Silakan coba lagi.', 500);
         }
 
-        return $this->provider->replyWithTools(
+        $executor = new RegistryToolExecutor($user, $this->financialTools);
+
+        $result = $this->provider->replyWithTools(
             $systemPrompt,
             $messages,
             $this->financialTools->definitions(),
-            new RegistryToolExecutor($user, $this->financialTools),
+            $executor,
             $this->toolCallMaxRounds(),
             $this->toolCallMaxCalls(),
+        );
+
+        // Insight dibangun hanya dari hasil tool yang benar-benar dieksekusi
+        // backend; teks model disimpan terpisah sebagai interpretation.
+        return $result->withInsight(
+            $this->insights->build($executor->executedTools(), $result->content),
         );
     }
 

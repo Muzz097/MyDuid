@@ -181,6 +181,12 @@ class AiConversationService
                 $metadata['usage'] = $result->usage;
             }
 
+            // Insight terstruktur hanya disimpan bila benar-benar ada; respons
+            // teks biasa tetap memiliki metadata seperti sebelumnya.
+            if ($result->insight !== null) {
+                $metadata['insight'] = $result->insight;
+            }
+
             /** @var AiMessage $message */
             $message = $locked->messages()->create([
                 'role' => AiMessage::ROLE_ASSISTANT,
