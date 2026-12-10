@@ -40,6 +40,15 @@ class GeminiFcTestExecutor implements AiToolExecutor
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    $this->originalRequestStartTime = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+});
+
+afterEach(function () {
+    if ($this->originalRequestStartTime === null) {
+        unset($_SERVER['REQUEST_TIME_FLOAT']);
+    } else {
+        $_SERVER['REQUEST_TIME_FLOAT'] = $this->originalRequestStartTime;
+    }
 });
 
 function geminiProviderForTest(string $apiKey = 'test-gemini-key', string $model = 'gemini-test'): GeminiProvider
@@ -682,4 +691,156 @@ it('fails safely when a tool calling response has no valid candidate', function 
     ))->toThrow(AiChatException::class, 'Respons layanan i-AI tidak valid');
 
     expect($executor->calls)->toHaveCount(0);
+});
+
+/**
+ * Provider dengan batas eksekusi PHP buatan sehingga anggaran waktu giliran
+ * chat dapat diuji tanpa mengubah konfigurasi PHP.
+ */
+class GeminiBudgetTestProvider extends GeminiProvider
+{
+    public function __construct(
+        private readonly int $testExecutionTimeLimit,
+        string $apiKey,
+        string $model,
+        string $baseUrl,
+        int $timeout,
+        int $connectTimeout,
+        int $maxOutputTokens,
+        AiDiagnostics $diagnostics,
+    ) {
+        parent::__construct($apiKey, $model, $baseUrl, $timeout, $connectTimeout, $maxOutputTokens, $diagnostics);
+    }
+
+    protected function executionTimeLimit(): int
+    {
+        return $this->testExecutionTimeLimit;
+    }
+
+    public function testExecutionDeadline(): ?float
+    {
+        return $this->executionDeadline();
+    }
+}
+
+function geminiBudgetProviderForTest(int $executionTimeLimit): GeminiBudgetTestProvider
+{
+    return new GeminiBudgetTestProvider(
+        testExecutionTimeLimit: $executionTimeLimit,
+        apiKey: 'test-gemini-key',
+        model: 'gemini-test',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        timeout: 60,
+        connectTimeout: 10,
+        maxOutputTokens: 250,
+        diagnostics: new AiDiagnostics,
+    );
+}
+
+it('melewati batas waktu giliran dan nol bila PHP tidak menetapkan batas eksekusi', function () {
+    expect(geminiBudgetProviderForTest(0)->testExecutionDeadline())->toBeNull();
+
+    $requestStartedAt = microtime(true) - 5;
+    $_SERVER['REQUEST_TIME_FLOAT'] = $requestStartedAt;
+
+    $deadline = geminiBudgetProviderForTest(30)->testExecutionDeadline();
+
+    // Batas dihitung dari awal request HTTP, bukan dari saat provider dipanggil.
+    expect($deadline)->toBeGreaterThan($requestStartedAt + 29.9)
+        ->toBeLessThan($requestStartedAt + 30.1);
+});
+
+it('menjalankan giliran function calling penuh selama anggaran eksekusi masih tersedia', function () {
+    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 5;
+
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([
+            ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month'], 'id' => 'call-1'],
+        ]),
+        geminiFcTextResponse('Pengeluaranmu bulan ini Rp150.000.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['expense' => 150000]]);
+
+    $result = geminiBudgetProviderForTest(30)->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Berapa pengeluaran saya?']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect($result->content)->toBe('Pengeluaranmu bulan ini Rp150.000.')
+        ->and($requests)->toHaveCount(2)
+        ->and($executor->calls)->toHaveCount(1);
+});
+
+it('stops with a 504 before calling the provider when the execution budget is already spent', function () {
+    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 29.5;
+    $executor = new GeminiFcTestExecutor;
+
+    $exception = null;
+
+    try {
+        geminiBudgetProviderForTest(30)->replyWithTools(
+            'System',
+            [['role' => 'user', 'content' => 'Halo']],
+            geminiFcDefinitions(),
+            $executor,
+            3,
+            5,
+        );
+    } catch (AiChatException $caught) {
+        $exception = $caught;
+    }
+
+    expect($exception)->toBeInstanceOf(AiChatException::class)
+        ->and($exception->statusCode())->toBe(504)
+        ->and($exception->getMessage())->toBe('Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.');
+
+    Http::assertNothingSent();
+    expect($executor->calls)->toHaveCount(0);
+});
+
+it('stops a tool round halfway when the execution budget is spent mid-turn', function () {
+    // Sisa 4 detik dari batas 30 detik; latensi putaran pertama memakainya habis.
+    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 26;
+
+    $captured = new ArrayObject;
+    Http::fake(function (ClientRequest $request) use ($captured) {
+        $captured->append($request);
+
+        if ($captured->count() === 1) {
+            sleep(2); // meniru latensi Gemini pada putaran pertama
+
+            return Http::response(geminiFcFunctionCallResponse([
+                ['name' => 'get_financial_summary', 'args' => ['period' => 'current_month']],
+            ]));
+        }
+
+        return Http::response(geminiFcTextResponse('Jawaban ini tidak boleh tercapai.'));
+    });
+
+    $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['expense' => 150000]]);
+    $exception = null;
+
+    try {
+        geminiBudgetProviderForTest(30)->replyWithTools(
+            'System',
+            [['role' => 'user', 'content' => 'Berapa pengeluaran saya?']],
+            geminiFcDefinitions(),
+            $executor,
+            3,
+            5,
+        );
+    } catch (AiChatException $caught) {
+        $exception = $caught;
+    }
+
+    expect($exception)->toBeInstanceOf(AiChatException::class)
+        ->and($exception->statusCode())->toBe(504);
+
+    // Putaran pertama selesai; putaran berikutnya tidak lagi memanggil provider.
+    expect($captured)->toHaveCount(1)
+        ->and($executor->calls)->toHaveCount(1);
 });

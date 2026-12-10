@@ -55,6 +55,13 @@ class GeminiProvider implements AiToolCallingProvider
      */
     private const FINAL_ANSWER_INSTRUCTION = 'Batas pemanggilan tool sudah tercapai. Susun jawaban akhir sekarang hanya berdasarkan hasil tool yang sudah kamu terima. Jangan memanggil tool lagi dan jangan mengarang angka atau data.';
 
+    /**
+     * Waktu cadangan (detik) setelah batas eksekusi PHP, disisakan untuk
+     * menyimpan jawaban asisten dan menyusun respons HTTP. Tanpa cadangan ini,
+     * PHP dapat mematikan request tepat sebelum respons terkirim.
+     */
+    private const EXECUTION_SAFETY_MARGIN_SECONDS = 2;
+
     public function __construct(
         private readonly string $apiKey,
         private readonly string $model,
@@ -101,7 +108,7 @@ class GeminiProvider implements AiToolCallingProvider
             'generationConfig' => [
                 'maxOutputTokens' => max(1, $this->maxOutputTokens),
             ],
-        ]);
+        ], $this->executionDeadline());
 
         $content = $this->extractContent($result['payload']);
         if ($content === '') {
@@ -137,6 +144,8 @@ class GeminiProvider implements AiToolCallingProvider
 
         $functionDeclarations = $this->functionDeclarations($toolDefinitions);
         $contents = $this->textContents($messages);
+        // Satu batas waktu untuk seluruh giliran, termasuk semua putaran tool.
+        $deadline = $this->executionDeadline();
         $usage = [];
         $rounds = 0;
         $calls = 0;
@@ -161,7 +170,7 @@ class GeminiProvider implements AiToolCallingProvider
                 $body['tools'] = [['functionDeclarations' => $functionDeclarations]];
             }
 
-            $result = $this->request($body);
+            $result = $this->request($body, $deadline);
             $payload = $result['payload'];
             $usage = $this->mergeUsage($usage, $this->extractUsage($payload));
 
@@ -280,16 +289,50 @@ class GeminiProvider implements AiToolCallingProvider
      * beserta metadata logging yang aman (tanpa body dan tanpa API key).
      *
      * @param  array<string, mixed>  $body
+     * @param  float|null  $deadline  Batas waktu absolut (epoch detik pecahan)
+     *                                untuk seluruh giliran chat; null bila PHP
+     *                                tidak memberi batas eksekusi.
      * @return array{payload: array<string, mixed>, status: int, duration_ms: int, request_id: string}
      *
      * @throws AiChatException
      */
-    private function request(array $body): array
+    private function request(array $body, ?float $deadline = null): array
     {
         $requestId = $this->diagnostics->correlationId();
         $startedAt = hrtime(true);
         $model = trim($this->model);
         $endpoint = rtrim($this->baseUrl, '/').'/models/'.rawurlencode($model).':generateContent';
+
+        $timeout = max(1, $this->timeout);
+        $connectTimeout = max(1, $this->connectTimeout);
+
+        if ($deadline !== null) {
+            $remainingSeconds = $deadline - microtime(true);
+
+            // Batas eksekusi PHP hampir habis: berhenti sekarang dengan respons
+            // terkendali, bukan menunggu PHP mematikan request (fatal HTTP 500).
+            if ($remainingSeconds <= self::EXECUTION_SAFETY_MARGIN_SECONDS) {
+                Log::warning('AI chat execution budget exhausted.', [
+                    'service' => self::SERVICE_NAME,
+                    'provider' => $this->name(),
+                    'model' => $model,
+                    'error_category' => 'execution_budget_exhausted',
+                    'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                    'request_id' => $requestId,
+                ]);
+
+                throw new AiChatException(
+                    'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.',
+                    504,
+                );
+            }
+
+            $timeout = min(
+                $timeout,
+                max(1, (int) floor($remainingSeconds - self::EXECUTION_SAFETY_MARGIN_SECONDS)),
+            );
+            $connectTimeout = min($connectTimeout, $timeout);
+        }
 
         try {
             $response = Http::withHeaders([
@@ -297,8 +340,8 @@ class GeminiProvider implements AiToolCallingProvider
             ])
                 ->acceptJson()
                 ->asJson()
-                ->timeout(max(1, $this->timeout))
-                ->connectTimeout(max(1, $this->connectTimeout))
+                ->timeout($timeout)
+                ->connectTimeout($connectTimeout)
                 ->post($endpoint, $body);
         } catch (ConnectionException $exception) {
             $classification = $this->diagnostics->classifyConnectionException($exception);
@@ -356,6 +399,34 @@ class GeminiProvider implements AiToolCallingProvider
             'duration_ms' => $durationMs,
             'request_id' => $requestId,
         ];
+    }
+
+    /**
+     * Batas eksekusi PHP dalam detik untuk request berjalan; nol berarti
+     * tanpa batas (misalnya pada SAPI CLI).
+     */
+    protected function executionTimeLimit(): int
+    {
+        return (int) ini_get('max_execution_time');
+    }
+
+    /**
+     * Batas waktu absolut (epoch detik pecahan) untuk satu giliran chat,
+     * dihitung sejak request HTTP masuk sehingga waktu bootstrap, autentikasi,
+     * dan penyimpanan pesan ikut terhitung. null bila PHP tidak memberi
+     * batas eksekusi.
+     */
+    protected function executionDeadline(): ?float
+    {
+        $limit = $this->executionTimeLimit();
+
+        if ($limit <= 0) {
+            return null;
+        }
+
+        $requestStartedAt = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+
+        return (\is_float($requestStartedAt) ? $requestStartedAt : microtime(true)) + $limit;
     }
 
     /**

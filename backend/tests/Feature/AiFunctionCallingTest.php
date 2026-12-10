@@ -7,6 +7,7 @@ use App\Models\AiMessage;
 use App\Models\User;
 use App\Services\AiDiagnostics;
 use App\Services\AiSystemPrompt;
+use App\Services\GeminiProvider;
 use App\Services\OpenAiProvider;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -444,4 +445,49 @@ it('mempertahankan OpenAIProvider sebagai provider chat teks tanpa function call
 
     expect($provider)->toBeInstanceOf(AiProvider::class)
         ->and($provider)->not->toBeInstanceOf(AiToolCallingProvider::class);
+});
+
+it('mengembalikan 504 terkendali saat anggaran eksekusi PHP habis, bukan fatal 500', function () {
+    $conversation = aiFcConversationFor($this->user);
+    $originalRequestStartTime = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+    // Sisa 0.5 detik dari batas eksekusi 30 detik seperti pada server pengembangan.
+    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 29.5;
+
+    $this->app->bind(AiProvider::class, fn () => new class('test-gemini-key', 'gemini-fc-test', 'https://generativelanguage.googleapis.com/v1beta', 60, 10, 250, new AiDiagnostics) extends GeminiProvider
+    {
+        protected function executionTimeLimit(): int
+        {
+            return 30;
+        }
+    });
+
+    try {
+        $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+            'content' => 'Berapa pengeluaran saya?',
+            'client_message_id' => 'budget-exhausted-001',
+        ])
+            ->assertStatus(504)
+            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173')
+            ->assertJsonPath('message', 'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.')
+            ->assertJsonPath('data.user_message.content', 'Berapa pengeluaran saya?');
+
+        // Request ulang dengan idempotency key yang sama tidak menggandakan pesan.
+        $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+            'content' => 'Berapa pengeluaran saya?',
+            'client_message_id' => 'budget-exhausted-001',
+        ])->assertStatus(504);
+    } finally {
+        if ($originalRequestStartTime === null) {
+            unset($_SERVER['REQUEST_TIME_FLOAT']);
+        } else {
+            $_SERVER['REQUEST_TIME_FLOAT'] = $originalRequestStartTime;
+        }
+    }
+
+    $conversation->refresh();
+    expect($conversation->messages()->where('role', AiMessage::ROLE_USER)->count())->toBe(1)
+        ->and($conversation->messages()->where('role', AiMessage::ROLE_ASSISTANT)->count())->toBe(0);
+
+    // Anggaran habis berarti provider tidak boleh dipanggil sama sekali.
+    Http::assertNothingSent();
 });
