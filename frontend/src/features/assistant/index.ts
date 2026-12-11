@@ -4,6 +4,15 @@ export { ChatComposer } from '@/features/assistant/ChatComposer'
 export { ChatEmptyState } from '@/features/assistant/ChatEmptyState'
 export { ChatMessageBubble } from '@/features/assistant/ChatMessageBubble'
 export { ChatMessageList } from '@/features/assistant/ChatMessageList'
+export {
+  CategoryBreakdownInsight,
+  CombinedInsight,
+  FinancialSummaryInsight,
+  InsightRenderer,
+  LargestExpenseInsight,
+  RecentTransactionsInsight,
+  WalletActivityInsight,
+} from '@/features/assistant/InsightRenderer'
 export { ConversationSidebar } from '@/features/assistant/ConversationSidebar'
 export {
   IAI_AVATAR_SRC,

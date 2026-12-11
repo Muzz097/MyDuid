@@ -16,6 +16,7 @@ import type {
   MessageResource,
 } from '@/features/assistant/apiTypes'
 import { groupConversations } from '@/features/assistant/groupConversations'
+import { parseStructuredInsight } from '@/features/assistant/insight'
 import type { ChatMessage, Conversation } from '@/features/assistant/types'
 
 type MessagePagination = {
@@ -49,6 +50,10 @@ function mapMessage(resource: MessageResource): ChatMessage {
     typeof resource.metadata.client_message_id === 'string'
       ? resource.metadata.client_message_id
       : undefined
+  const insight =
+    resource.metadata && resource.metadata.insight !== undefined
+      ? parseStructuredInsight(resource.metadata.insight)
+      : null
 
   return {
     id: String(resource.id),
@@ -58,6 +63,7 @@ function mapMessage(resource: MessageResource): ChatMessage {
     clientMessageId,
     status: 'sent',
     persisted: true,
+    ...(insight ? { insight } : {}),
   }
 }
 

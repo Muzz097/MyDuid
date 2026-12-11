@@ -1,5 +1,6 @@
 import { AlertCircle, RotateCcw } from 'lucide-react'
 import { AssistantAvatar } from '@/features/assistant/AssistantAvatar'
+import { InsightRenderer } from '@/features/assistant/InsightRenderer'
 import type { ChatMessage } from '@/features/assistant/types'
 import { cn } from '@/lib/cn'
 
@@ -65,13 +66,15 @@ export function ChatMessageBubble({
 
       <div
         className={cn(
-          'flex max-w-[min(100%,28rem)] flex-col gap-1',
-          isUser ? 'items-end' : 'items-start',
+          'flex min-w-0 flex-col gap-1',
+          isUser
+            ? 'max-w-[min(100%,28rem)] items-end'
+            : 'w-full max-w-[min(100%,44rem)] items-start',
         )}
       >
         <div
           className={cn(
-            'rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-xs',
+            'max-w-[28rem] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-xs',
             isUser
               ? 'rounded-br-md bg-brand-500 text-white'
               : 'rounded-bl-md border border-line bg-card text-ink',
@@ -81,6 +84,12 @@ export function ChatMessageBubble({
         >
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
         </div>
+
+        {!isUser && message.insight ? (
+          <div className="w-full">
+            <InsightRenderer insight={message.insight} />
+          </div>
+        ) : null}
 
         <div className="flex items-center gap-2 px-1 text-[11px] text-ink-soft">
           <time dateTime={message.createdAt} className="tabular-nums">

@@ -23,7 +23,7 @@ export type MessageResource = {
  * Kontrak insight finansial terstruktur (Task 4C). Seluruh angka dan referensi
  * transaksi berasal dari financial tool backend, bukan dari teks model.
  * Tersedia pada `assistant_message.metadata.insight` bila ada tool yang
- * berhasil dijalankan. Kontrak ini disiapkan untuk kartu insight mendatang.
+ * berhasil dijalankan dan dirender sebagai kartu insight pada pesan asisten.
  */
 export type InsightMetric = {
   key: string

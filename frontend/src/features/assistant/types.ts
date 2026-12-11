@@ -1,3 +1,5 @@
+import type { StructuredInsight } from '@/features/assistant/apiTypes'
+
 export type ChatRole = 'user' | 'assistant' | 'system' | 'tool'
 
 export type ChatMessageStatus = 'sending' | 'sent' | 'failed'
@@ -11,6 +13,7 @@ export type ChatMessage = {
   status?: ChatMessageStatus
   errorMessage?: string
   persisted?: boolean
+  insight?: StructuredInsight
 }
 
 export type Conversation = {
