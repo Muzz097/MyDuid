@@ -19,6 +19,12 @@ return [
 
     'request_timeout' => (int) env('AI_REQUEST_TIMEOUT', 60),
 
+    /*
+    | Anggaran total satu giliran Gemini, termasuk seluruh putaran function
+    | calling. Nilai ini harus lebih rendah dari timeout PHP/proxy hosting.
+    */
+    'chat_timeout' => (int) env('AI_CHAT_TIMEOUT', 25),
+
     'connect_timeout' => (int) env('AI_CONNECT_TIMEOUT', 10),
 
     'max_output_tokens' => (int) env('AI_MAX_OUTPUT_TOKENS', 800),

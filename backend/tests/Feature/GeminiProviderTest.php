@@ -41,6 +41,7 @@ class GeminiFcTestExecutor implements AiToolExecutor
 beforeEach(function () {
     Http::preventStrayRequests();
     $this->originalRequestStartTime = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true);
 });
 
 afterEach(function () {
@@ -51,16 +52,21 @@ afterEach(function () {
     }
 });
 
-function geminiProviderForTest(string $apiKey = 'test-gemini-key', string $model = 'gemini-test'): GeminiProvider
-{
+function geminiProviderForTest(
+    string $apiKey = 'test-gemini-key',
+    string $model = 'gemini-test',
+    int $timeout = 60,
+    int $chatTimeout = 25,
+): GeminiProvider {
     return new GeminiProvider(
         apiKey: $apiKey,
         model: $model,
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-        timeout: 60,
+        timeout: $timeout,
         connectTimeout: 10,
         maxOutputTokens: 250,
         diagnostics: new AiDiagnostics,
+        chatTimeout: $chatTimeout,
     );
 }
 
@@ -708,8 +714,18 @@ class GeminiBudgetTestProvider extends GeminiProvider
         int $connectTimeout,
         int $maxOutputTokens,
         AiDiagnostics $diagnostics,
+        int $chatTimeout = 25,
     ) {
-        parent::__construct($apiKey, $model, $baseUrl, $timeout, $connectTimeout, $maxOutputTokens, $diagnostics);
+        parent::__construct(
+            $apiKey,
+            $model,
+            $baseUrl,
+            $timeout,
+            $connectTimeout,
+            $maxOutputTokens,
+            $diagnostics,
+            $chatTimeout,
+        );
     }
 
     protected function executionTimeLimit(): int
@@ -723,8 +739,10 @@ class GeminiBudgetTestProvider extends GeminiProvider
     }
 }
 
-function geminiBudgetProviderForTest(int $executionTimeLimit): GeminiBudgetTestProvider
-{
+function geminiBudgetProviderForTest(
+    int $executionTimeLimit,
+    int $chatTimeout = 25,
+): GeminiBudgetTestProvider {
     return new GeminiBudgetTestProvider(
         testExecutionTimeLimit: $executionTimeLimit,
         apiKey: 'test-gemini-key',
@@ -734,18 +752,28 @@ function geminiBudgetProviderForTest(int $executionTimeLimit): GeminiBudgetTestP
         connectTimeout: 10,
         maxOutputTokens: 250,
         diagnostics: new AiDiagnostics,
+        chatTimeout: $chatTimeout,
     );
 }
 
-it('melewati batas waktu giliran dan nol bila PHP tidak menetapkan batas eksekusi', function () {
-    expect(geminiBudgetProviderForTest(0)->testExecutionDeadline())->toBeNull();
-
+it('membatasi giliran chat oleh timeout konfigurasi bila PHP tidak menetapkan batas eksekusi', function () {
     $requestStartedAt = microtime(true) - 5;
     $_SERVER['REQUEST_TIME_FLOAT'] = $requestStartedAt;
 
-    $deadline = geminiBudgetProviderForTest(30)->testExecutionDeadline();
+    $deadline = geminiBudgetProviderForTest(0, 25)->testExecutionDeadline();
 
-    // Batas dihitung dari awal request HTTP, bukan dari saat provider dipanggil.
+    expect($deadline)->toBeGreaterThan($requestStartedAt + 24.9)
+        ->toBeLessThan($requestStartedAt + 25.1);
+
+    $deadline = geminiBudgetProviderForTest(30, 25)->testExecutionDeadline();
+
+    // Anggaran chat lebih pendek dari batas PHP.
+    expect($deadline)->toBeGreaterThan($requestStartedAt + 24.9)
+        ->toBeLessThan($requestStartedAt + 25.1);
+
+    $deadline = geminiBudgetProviderForTest(30, 30)->testExecutionDeadline();
+
+    // Bila anggaran chat lebih panjang, batas PHP dihitung dari awal request.
     expect($deadline)->toBeGreaterThan($requestStartedAt + 29.9)
         ->toBeLessThan($requestStartedAt + 30.1);
 });
@@ -761,7 +789,7 @@ it('menjalankan giliran function calling penuh selama anggaran eksekusi masih te
     ]);
     $executor = new GeminiFcTestExecutor(results: ['get_financial_summary' => ['expense' => 150000]]);
 
-    $result = geminiBudgetProviderForTest(30)->replyWithTools(
+    $result = geminiBudgetProviderForTest(30, 30)->replyWithTools(
         'System',
         [['role' => 'user', 'content' => 'Berapa pengeluaran saya?']],
         geminiFcDefinitions(),
@@ -782,7 +810,7 @@ it('stops with a 504 before calling the provider when the execution budget is al
     $exception = null;
 
     try {
-        geminiBudgetProviderForTest(30)->replyWithTools(
+        geminiBudgetProviderForTest(30, 30)->replyWithTools(
             'System',
             [['role' => 'user', 'content' => 'Halo']],
             geminiFcDefinitions(),
@@ -825,7 +853,7 @@ it('stops a tool round halfway when the execution budget is spent mid-turn', fun
     $exception = null;
 
     try {
-        geminiBudgetProviderForTest(30)->replyWithTools(
+        geminiBudgetProviderForTest(30, 30)->replyWithTools(
             'System',
             [['role' => 'user', 'content' => 'Berapa pengeluaran saya?']],
             geminiFcDefinitions(),

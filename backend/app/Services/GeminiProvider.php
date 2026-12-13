@@ -70,6 +70,7 @@ class GeminiProvider implements AiToolCallingProvider
         private readonly int $connectTimeout,
         private readonly int $maxOutputTokens,
         private readonly AiDiagnostics $diagnostics,
+        private readonly int $chatTimeout = 25,
     ) {}
 
     public function name(): string
@@ -413,20 +414,20 @@ class GeminiProvider implements AiToolCallingProvider
     /**
      * Batas waktu absolut (epoch detik pecahan) untuk satu giliran chat,
      * dihitung sejak request HTTP masuk sehingga waktu bootstrap, autentikasi,
-     * dan penyimpanan pesan ikut terhitung. null bila PHP tidak memberi
-     * batas eksekusi.
+     * penyimpanan pesan, dan seluruh putaran function calling ikut terhitung.
      */
     protected function executionDeadline(): ?float
     {
         $limit = $this->executionTimeLimit();
+        $requestStartedAt = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+        $startedAt = \is_float($requestStartedAt) ? $requestStartedAt : microtime(true);
+        $chatBudget = max(1, $this->chatTimeout);
 
         if ($limit <= 0) {
-            return null;
+            return $startedAt + $chatBudget;
         }
 
-        $requestStartedAt = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
-
-        return (\is_float($requestStartedAt) ? $requestStartedAt : microtime(true)) + $limit;
+        return $startedAt + min($limit, $chatBudget);
     }
 
     /**

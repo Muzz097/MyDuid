@@ -30,6 +30,7 @@ class AppServiceProvider extends ServiceProvider
                     connectTimeout: (int) config('ai.connect_timeout', 10),
                     maxOutputTokens: (int) config('ai.max_output_tokens', 800),
                     diagnostics: $app->make(AiDiagnostics::class),
+                    chatTimeout: (int) config('ai.chat_timeout', 25),
                 );
             }
 
