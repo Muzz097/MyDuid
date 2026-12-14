@@ -181,7 +181,7 @@ class GeminiBenchmarkCommand extends Command
             [
                 'id' => 'flash_lite_financial_tools',
                 'model' => 'gemini-3.5-flash-lite',
-                'thinking_level' => 'default',
+                'thinking_level' => strtolower((string) config('ai.gemini.thinking_level', 'LOW')),
                 'mode' => 'tools',
                 'system_prompt' => 'Ini uji protokol dengan tool mock, bukan data pengguna. Gunakan get_financial_summary tepat satu kali dengan period current_month, lalu berikan jawaban singkat yang menyebut hasilnya simulasi.',
                 'messages' => [[
@@ -220,7 +220,10 @@ class GeminiBenchmarkCommand extends Command
         try {
             if ($scenario['mode'] === 'tools') {
                 $executor = new GeminiBenchmarkToolExecutor;
-                $provider = $this->provider($apiKey, $scenario['model']);
+                $thinkingLevel = $scenario['thinking_level'] === 'default'
+                    ? null
+                    : strtoupper($scenario['thinking_level']);
+                $provider = $this->provider($apiKey, $scenario['model'], $thinkingLevel);
                 $this->aiDiagnostics->beginChatTurn();
                 $providerResult = $provider->replyWithTools(
                     $scenario['system_prompt'],
@@ -360,7 +363,7 @@ class GeminiBenchmarkCommand extends Command
             ->post($endpoint, $payload);
     }
 
-    private function provider(string $apiKey, string $model): GeminiProvider
+    private function provider(string $apiKey, string $model, ?string $thinkingLevel): GeminiProvider
     {
         return new GeminiProvider(
             apiKey: $apiKey,
@@ -374,6 +377,7 @@ class GeminiBenchmarkCommand extends Command
             maxOutputTokens: (int) config('ai.max_output_tokens', 800),
             diagnostics: $this->aiDiagnostics,
             chatTimeout: (int) config('ai.chat_timeout', 25),
+            thinkingLevel: $thinkingLevel,
         );
     }
 

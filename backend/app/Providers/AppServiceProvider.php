@@ -31,6 +31,7 @@ class AppServiceProvider extends ServiceProvider
                     maxOutputTokens: (int) config('ai.max_output_tokens', 800),
                     diagnostics: $app->make(AiDiagnostics::class),
                     chatTimeout: (int) config('ai.chat_timeout', 25),
+                    thinkingLevel: (string) config('ai.gemini.thinking_level', 'LOW'),
                 );
             }
 

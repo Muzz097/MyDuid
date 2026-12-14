@@ -73,6 +73,7 @@ class GeminiProvider implements AiToolCallingProvider
         private readonly int $maxOutputTokens,
         private readonly AiDiagnostics $diagnostics,
         private readonly int $chatTimeout = 25,
+        private readonly ?string $thinkingLevel = 'LOW',
     ) {}
 
     public function name(): string
@@ -110,9 +111,7 @@ class GeminiProvider implements AiToolCallingProvider
                 ],
             ],
             'contents' => $this->textContents($messages),
-            'generationConfig' => [
-                'maxOutputTokens' => max(1, $this->maxOutputTokens),
-            ],
+            'generationConfig' => $this->generationConfig(),
         ], $this->executionDeadline(), $correlationId, 1);
 
         $content = $this->extractContent($result['payload']);
@@ -170,9 +169,7 @@ class GeminiProvider implements AiToolCallingProvider
                     ],
                 ],
                 'contents' => $contents,
-                'generationConfig' => [
-                    'maxOutputTokens' => max(1, $this->maxOutputTokens),
-                ],
+                'generationConfig' => $this->generationConfig(),
             ];
 
             // Pada instruksi final, tool sengaja tidak ditawarkan agar model
@@ -369,6 +366,25 @@ class GeminiProvider implements AiToolCallingProvider
                 $this->diagnostics->setPhase('awaiting_gemini_after_tools');
             }
         }
+    }
+
+    /**
+     * @return array{maxOutputTokens: int, thinkingConfig?: array{thinkingLevel: string}}
+     */
+    private function generationConfig(): array
+    {
+        $generationConfig = [
+            'maxOutputTokens' => max(1, $this->maxOutputTokens),
+        ];
+        $thinkingLevel = strtoupper(trim((string) $this->thinkingLevel));
+
+        if ($thinkingLevel !== '') {
+            $generationConfig['thinkingConfig'] = [
+                'thinkingLevel' => $thinkingLevel,
+            ];
+        }
+
+        return $generationConfig;
     }
 
     /**

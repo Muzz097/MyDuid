@@ -63,6 +63,7 @@ function geminiProviderForTest(
     string $model = 'gemini-test',
     int $timeout = 60,
     int $chatTimeout = 25,
+    ?string $thinkingLevel = 'LOW',
 ): GeminiProvider {
     return new GeminiProvider(
         apiKey: $apiKey,
@@ -73,6 +74,7 @@ function geminiProviderForTest(
         maxOutputTokens: 250,
         diagnostics: new AiDiagnostics,
         chatTimeout: $chatTimeout,
+        thinkingLevel: $thinkingLevel,
     );
 }
 
@@ -127,6 +129,7 @@ it('sends system instructions and mapped conversation history to Gemini and maps
                 ['role' => 'user', 'parts' => [['text' => 'Pertanyaan baru']]],
             ]
             && ($payload['generationConfig']['maxOutputTokens'] ?? null) === 250
+            && ($payload['generationConfig']['thinkingConfig']['thinkingLevel'] ?? null) === 'LOW'
             && ! str_contains($request->url(), 'test-gemini-key')
             && ! str_contains($request->body(), 'test-gemini-key');
     });
@@ -371,6 +374,7 @@ it('sends translated function declarations with the first tool calling request',
 
     expect($payload['systemInstruction']['parts'][0]['text'])->toBe('System prompt MyDuid')
         ->and($payload['generationConfig']['maxOutputTokens'])->toBe(250)
+        ->and($payload['generationConfig']['thinkingConfig'])->toBe(['thinkingLevel' => 'LOW'])
         ->and($requests[0]->hasHeader('x-goog-api-key', 'test-gemini-key'))->toBeTrue()
         ->and(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
 });
