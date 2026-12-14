@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class ReportService
@@ -124,13 +125,36 @@ class ReportService
         $previous = $this->categoryTotals($user, $comp['from'], $comp['to'], $type)
             ->keyBy('category_id');
 
+        return $this->formatCategoryTotals($current, $previous);
+    }
+
+    /**
+     * Current-period category totals for consumers that do not need comparisons.
+     *
+     * @return array{by_amount: array<int, array<string, mixed>>, by_count: array<int, array<string, mixed>>}
+     */
+    public function categoryBreakdown(User $user, Carbon $from, Carbon $to, string $type = 'expense'): array
+    {
+        return $this->formatCategoryTotals(
+            $this->categoryTotals($user, $from, $to, $type),
+            null,
+        );
+    }
+
+    /**
+     * @param  Collection<int, array<string, mixed>>  $current
+     * @param  Collection<int, array<string, mixed>>|null  $previous
+     * @return array{by_amount: array<int, array<string, mixed>>, by_count: array<int, array<string, mixed>>}
+     */
+    private function formatCategoryTotals(Collection $current, ?Collection $previous): array
+    {
         $totalAmount = (int) $current->sum('amount');
 
         $items = $current->map(function ($row) use ($previous, $totalAmount) {
-            $prevRow = $previous->get($row['category_id']);
+            $prevRow = $previous?->get($row['category_id']);
             $prevAmount = $prevRow['amount'] ?? 0;
 
-            return [
+            $item = [
                 'category_id' => $row['category_id'],
                 'name' => $row['name'],
                 'icon_key' => $row['icon_key'],
@@ -138,8 +162,13 @@ class ReportService
                 'count' => $row['count'],
                 'average' => $row['count'] > 0 ? intdiv($row['amount'], $row['count']) : 0,
                 'share_percent' => $totalAmount > 0 ? intdiv($row['amount'] * 100, $totalAmount) : 0,
-                'change_percent' => $this->percentChange($row['amount'], $prevAmount),
             ];
+
+            if ($previous !== null) {
+                $item['change_percent'] = $this->percentChange($row['amount'], $prevAmount);
+            }
+
+            return $item;
         })->values();
 
         $byAmount = $items->sort(function ($a, $b) {

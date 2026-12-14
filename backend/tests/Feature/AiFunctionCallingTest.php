@@ -7,12 +7,12 @@ use App\Models\AiMessage;
 use App\Models\User;
 use App\Services\AiDiagnostics;
 use App\Services\AiSystemPrompt;
-use App\Services\GeminiProvider;
 use App\Services\OpenAiProvider;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 uses(RefreshDatabase::class);
 
@@ -297,7 +297,6 @@ it('menghormati batas tiga putaran tool calling dalam satu giliran', function ()
         aiFcFunctionCallResponse($call),
         aiFcFunctionCallResponse($call),
         aiFcFunctionCallResponse($call),
-        aiFcFunctionCallResponse($call),
         aiFcTextResponse('Berikut ringkasan dari data yang sudah ada.'),
     ]);
 
@@ -307,22 +306,21 @@ it('menghormati batas tiga putaran tool calling dalam satu giliran', function ()
         ->assertOk()
         ->assertJsonPath('data.assistant_message.content', 'Berikut ringkasan dari data yang sudah ada.');
 
-    expect($requests)->toHaveCount(5);
+    expect($requests)->toHaveCount(4);
 
-    // Request kelima dikirim tanpa tool dan memuat instruksi final.
-    $finalPayload = $requests[4]->data();
+    // Final synthesis starts immediately after the third executed tool round.
+    $finalPayload = $requests[3]->data();
     expect(array_key_exists('tools', $finalPayload))->toBeFalse();
     $lastContent = $finalPayload['contents'][array_key_last($finalPayload['contents'])];
     expect($lastContent['parts'][0]['text'])->toContain('Batas pemanggilan tool');
 
-    // Hanya tiga putaran yang dieksekusi; putaran keempat dijawab dengan error batas.
-    $functionResponses = aiFcFunctionResponses($requests[4]);
+    // All three executed tool responses remain in the final synthesis request.
+    $functionResponses = aiFcFunctionResponses($requests[3]);
     $success = array_values(array_filter($functionResponses, fn (array $response) => isset($response['response']['result'])));
     $errors = array_values(array_filter($functionResponses, fn (array $response) => isset($response['response']['error'])));
 
     expect($success)->toHaveCount(3)
-        ->and($errors)->toHaveCount(1)
-        ->and($errors[0]['response']['error']['message'])->toContain('Batas pemanggilan tool');
+        ->and($errors)->toHaveCount(0);
 
     expect($conversation->refresh()->messages()->count())->toBe(2);
 });
@@ -416,6 +414,70 @@ it('tetap menjawab chat teks biasa tanpa function call dari model', function () 
         ->and($conversation->refresh()->messages()->count())->toBe(2);
 });
 
+it('uses a fresh deadline per simulated request and one correlation ID per chat turn', function () {
+    $firstConversation = aiFcConversationFor($this->user);
+    $secondConversation = aiFcConversationFor($this->user);
+    $firstCorrelationId = 'chat-turn-first-001';
+    $secondCorrelationId = 'chat-turn-second-002';
+    $requestCorrelationIds = [];
+    $captured = new ArrayObject;
+    $responses = [
+        aiFcFunctionCallResponse([['name' => 'unknown_read_tool', 'args' => []]]),
+        aiFcTextResponse('Tool itu tidak tersedia.'),
+        aiFcTextResponse('Permintaan kedua berhasil.'),
+    ];
+    $originalRequestStartTime = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 3600;
+
+    Http::fake(function (ClientRequest $request) use (&$requestCorrelationIds, $captured, $responses) {
+        $requestCorrelationIds[] = app(AiDiagnostics::class)->correlationId();
+        $captured->append($request);
+
+        return Http::response($responses[$captured->count() - 1]);
+    });
+
+    Log::spy();
+
+    try {
+        $firstResponse = $this->actingAs($this->user)
+            ->withHeader('X-Request-Id', $firstCorrelationId)
+            ->postJson("/api/ai/conversations/{$firstConversation->id}/chat", [
+                'content' => 'Tolong lihat data saya.',
+            ])
+            ->assertOk()
+            ->assertHeader('X-Correlation-ID', $firstCorrelationId);
+
+        $secondResponse = $this->actingAs($this->user)
+            ->withHeader('X-Request-Id', $secondCorrelationId)
+            ->postJson("/api/ai/conversations/{$secondConversation->id}/chat", [
+                'content' => 'Halo i-AI',
+            ])
+            ->assertOk()
+            ->assertHeader('X-Correlation-ID', $secondCorrelationId);
+    } finally {
+        if ($originalRequestStartTime === null) {
+            unset($_SERVER['REQUEST_TIME_FLOAT']);
+        } else {
+            $_SERVER['REQUEST_TIME_FLOAT'] = $originalRequestStartTime;
+        }
+    }
+
+    expect($firstResponse->json('data.assistant_message.content'))->toBe('Tool itu tidak tersedia.')
+        ->and($secondResponse->json('data.assistant_message.content'))->toBe('Permintaan kedua berhasil.')
+        ->and($requestCorrelationIds)->toBe([
+            $firstCorrelationId,
+            $firstCorrelationId,
+            $secondCorrelationId,
+        ]);
+
+    Log::shouldHaveReceived('info')
+        ->with('AI chat provider request completed.', Mockery::on(function (array $context) use ($firstCorrelationId, $secondCorrelationId) {
+            return in_array($context['correlation_id'] ?? null, [$firstCorrelationId, $secondCorrelationId], true)
+                && isset($context['round'], $context['duration_ms'], $context['http_status']);
+        }))
+        ->times(3);
+});
+
 it('system prompt menjelaskan lima financial tools sebagai satu-satunya sumber data', function () {
     $prompt = app(AiSystemPrompt::class)->text();
 
@@ -447,42 +509,25 @@ it('mempertahankan OpenAIProvider sebagai provider chat teks tanpa function call
         ->and($provider)->not->toBeInstanceOf(AiToolCallingProvider::class);
 });
 
-it('mengembalikan 504 terkendali saat anggaran eksekusi PHP habis, bukan fatal 500', function () {
+it('mengembalikan 504 terkendali saat budget chat habis dan user message tetap tersimpan', function () {
     $conversation = aiFcConversationFor($this->user);
-    $originalRequestStartTime = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
-    // Sisa 0.5 detik dari batas eksekusi 30 detik seperti pada server pengembangan.
-    $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 29.5;
+    config(['ai.chat_timeout' => 1]);
 
-    $this->app->bind(AiProvider::class, fn () => new class('test-gemini-key', 'gemini-fc-test', 'https://generativelanguage.googleapis.com/v1beta', 60, 10, 250, new AiDiagnostics) extends GeminiProvider
-    {
-        protected function executionTimeLimit(): int
-        {
-            return 30;
-        }
-    });
+    $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+        'content' => 'Berapa pengeluaran saya?',
+        'client_message_id' => 'budget-exhausted-001',
+    ])
+        ->assertStatus(504)
+        ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173')
+        ->assertHeader('X-Correlation-ID')
+        ->assertJsonPath('message', 'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.')
+        ->assertJsonPath('data.user_message.content', 'Berapa pengeluaran saya?');
 
-    try {
-        $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
-            'content' => 'Berapa pengeluaran saya?',
-            'client_message_id' => 'budget-exhausted-001',
-        ])
-            ->assertStatus(504)
-            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173')
-            ->assertJsonPath('message', 'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.')
-            ->assertJsonPath('data.user_message.content', 'Berapa pengeluaran saya?');
-
-        // Request ulang dengan idempotency key yang sama tidak menggandakan pesan.
-        $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
-            'content' => 'Berapa pengeluaran saya?',
-            'client_message_id' => 'budget-exhausted-001',
-        ])->assertStatus(504);
-    } finally {
-        if ($originalRequestStartTime === null) {
-            unset($_SERVER['REQUEST_TIME_FLOAT']);
-        } else {
-            $_SERVER['REQUEST_TIME_FLOAT'] = $originalRequestStartTime;
-        }
-    }
+    // Request ulang dengan idempotency key yang sama tidak menggandakan pesan.
+    $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+        'content' => 'Berapa pengeluaran saya?',
+        'client_message_id' => 'budget-exhausted-001',
+    ])->assertStatus(504);
 
     $conversation->refresh();
     expect($conversation->messages()->where('role', AiMessage::ROLE_USER)->count())->toBe(1)

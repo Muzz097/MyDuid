@@ -3,21 +3,115 @@
 namespace App\Services;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class AiDiagnostics
 {
-    public function correlationId(): string
+    private const CORRELATION_ID_ATTRIBUTE = 'myduid.ai_correlation_id';
+
+    private const TURN_STARTED_AT_ATTRIBUTE = 'myduid.ai_turn_started_at';
+
+    private const TURN_PHASE_ATTRIBUTE = 'myduid.ai_turn_phase';
+
+    private const TOOL_CALL_COUNT_ATTRIBUTE = 'myduid.ai_tool_call_count';
+
+    private const EXECUTED_TOOL_CALL_COUNT_ATTRIBUTE = 'myduid.ai_executed_tool_call_count';
+
+    public function beginChatTurn(): string
     {
-        $headerId = request()?->header('X-Request-Id');
-        if (is_string($headerId)) {
-            $trimmed = trim($headerId);
-            if ($trimmed !== '' && strlen($trimmed) <= 100 && preg_match('/^[a-zA-Z0-9._:-]+$/', $trimmed) === 1) {
-                return $trimmed;
-            }
+        $request = request();
+        $correlationId = $this->validatedCorrelationId($request->header('X-Request-Id'))
+            ?? Str::uuid()->toString();
+
+        $request->attributes->set(self::CORRELATION_ID_ATTRIBUTE, $correlationId);
+        $request->attributes->set(self::TURN_STARTED_AT_ATTRIBUTE, hrtime(true));
+        $request->attributes->set(self::TURN_PHASE_ATTRIBUTE, 'chat_started');
+        $request->attributes->set(self::TOOL_CALL_COUNT_ATTRIBUTE, 0);
+        $request->attributes->set(self::EXECUTED_TOOL_CALL_COUNT_ATTRIBUTE, 0);
+
+        return $correlationId;
+    }
+
+    public function ensureChatTurn(): string
+    {
+        $startedAt = request()->attributes->get(self::TURN_STARTED_AT_ATTRIBUTE);
+
+        if (! is_int($startedAt) && ! is_float($startedAt)) {
+            return $this->beginChatTurn();
         }
 
-        return Str::uuid()->toString();
+        return $this->correlationId();
+    }
+
+    public function correlationId(): string
+    {
+        $request = request();
+        $existing = $request->attributes->get(self::CORRELATION_ID_ATTRIBUTE);
+
+        if (is_string($existing) && $existing !== '') {
+            return $existing;
+        }
+
+        $correlationId = $this->validatedCorrelationId($request->header('X-Request-Id'))
+            ?? Str::uuid()->toString();
+        $request->attributes->set(self::CORRELATION_ID_ATTRIBUTE, $correlationId);
+
+        return $correlationId;
+    }
+
+    public function chatTurnStartedAt(): int|float
+    {
+        $startedAt = request()->attributes->get(self::TURN_STARTED_AT_ATTRIBUTE);
+
+        return is_int($startedAt) || is_float($startedAt) ? $startedAt : hrtime(true);
+    }
+
+    public function setPhase(string $phase): void
+    {
+        request()->attributes->set(self::TURN_PHASE_ATTRIBUTE, $phase);
+    }
+
+    public function setToolCallCount(int $count): void
+    {
+        request()->attributes->set(self::TOOL_CALL_COUNT_ATTRIBUTE, max(0, $count));
+    }
+
+    public function setExecutedToolCallCount(int $count): void
+    {
+        request()->attributes->set(self::EXECUTED_TOOL_CALL_COUNT_ATTRIBUTE, max(0, $count));
+    }
+
+    public function finishChatTurn(int $statusCode): void
+    {
+        $request = request();
+        $startedAt = $this->chatTurnStartedAt();
+        $level = $statusCode >= 500 ? 'warning' : ($statusCode >= 400 ? 'notice' : 'info');
+
+        Log::log($level, 'AI chat turn completed.', [
+            'service' => 'ai_chat',
+            'correlation_id' => $this->correlationId(),
+            'request_id' => $this->correlationId(),
+            'duration_ms' => $this->durationMs($startedAt),
+            'phase' => $request->attributes->get(self::TURN_PHASE_ATTRIBUTE, 'unknown'),
+            'tool_call_count' => $request->attributes->get(self::TOOL_CALL_COUNT_ATTRIBUTE, 0),
+            'executed_tool_call_count' => $request->attributes->get(self::EXECUTED_TOOL_CALL_COUNT_ATTRIBUTE, 0),
+            'http_status' => $statusCode,
+            'error_category' => $statusCode >= 500 ? 'chat_failed' : null,
+        ]);
+    }
+
+    private function validatedCorrelationId(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+
+        return $trimmed !== '' && strlen($trimmed) <= 100 && preg_match('/^[a-zA-Z0-9._:-]+$/', $trimmed) === 1
+            ? $trimmed
+            : null;
     }
 
     public function durationMs(int|float $startedAt): int

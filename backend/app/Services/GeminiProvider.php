@@ -62,6 +62,8 @@ class GeminiProvider implements AiToolCallingProvider
      */
     private const EXECUTION_SAFETY_MARGIN_SECONDS = 2;
 
+    private const NANOSECONDS_PER_SECOND = 1_000_000_000;
+
     public function __construct(
         private readonly string $apiKey,
         private readonly string $model,
@@ -98,6 +100,8 @@ class GeminiProvider implements AiToolCallingProvider
     public function reply(string $systemPrompt, array $messages): AiChatResult
     {
         $this->assertConfigured();
+        $correlationId = $this->diagnostics->ensureChatTurn();
+        $this->diagnostics->setPhase('gemini_request');
 
         $result = $this->request([
             'systemInstruction' => [
@@ -109,7 +113,7 @@ class GeminiProvider implements AiToolCallingProvider
             'generationConfig' => [
                 'maxOutputTokens' => max(1, $this->maxOutputTokens),
             ],
-        ], $this->executionDeadline());
+        ], $this->executionDeadline(), $correlationId, 1);
 
         $content = $this->extractContent($result['payload']);
         if ($content === '') {
@@ -139,6 +143,7 @@ class GeminiProvider implements AiToolCallingProvider
     ): AiChatResult {
         $this->assertConfigured();
 
+        $correlationId = $this->diagnostics->ensureChatTurn();
         $model = trim($this->model);
         $maxRounds = max(1, $maxRounds);
         $maxCalls = max(1, $maxCalls);
@@ -148,11 +153,16 @@ class GeminiProvider implements AiToolCallingProvider
         // Satu batas waktu untuk seluruh giliran, termasuk semua putaran tool.
         $deadline = $this->executionDeadline();
         $usage = [];
-        $rounds = 0;
+        $toolRounds = 0;
+        $geminiRound = 0;
         $calls = 0;
+        $totalToolCalls = 0;
         $forceFinalAnswer = false;
 
         while (true) {
+            $geminiRound++;
+            $this->diagnostics->setPhase('gemini_request');
+
             $body = [
                 'systemInstruction' => [
                     'parts' => [
@@ -171,13 +181,19 @@ class GeminiProvider implements AiToolCallingProvider
                 $body['tools'] = [['functionDeclarations' => $functionDeclarations]];
             }
 
-            $result = $this->request($body, $deadline);
+            $result = $this->request($body, $deadline, $correlationId, $geminiRound);
             $payload = $result['payload'];
             $usage = $this->mergeUsage($usage, $this->extractUsage($payload));
 
             $parts = $this->candidateParts($payload);
             if ($parts === []) {
-                throw $this->invalidProviderResponse($model, $result['status'], $result['duration_ms'], $result['request_id']);
+                throw $this->invalidProviderResponse(
+                    $model,
+                    $result['status'],
+                    $result['duration_ms'],
+                    $result['request_id'],
+                    $geminiRound,
+                );
             }
 
             $functionCalls = [];
@@ -190,8 +206,16 @@ class GeminiProvider implements AiToolCallingProvider
             if ($functionCalls === []) {
                 $content = $this->textFromParts($parts);
                 if ($content === '') {
-                    throw $this->invalidProviderResponse($model, $result['status'], $result['duration_ms'], $result['request_id']);
+                    throw $this->invalidProviderResponse(
+                        $model,
+                        $result['status'],
+                        $result['duration_ms'],
+                        $result['request_id'],
+                        $geminiRound,
+                    );
                 }
+
+                $this->diagnostics->setPhase('provider_response_received');
 
                 return new AiChatResult(
                     content: $content,
@@ -203,8 +227,16 @@ class GeminiProvider implements AiToolCallingProvider
 
             if ($forceFinalAnswer) {
                 // Model tetap memanggil tool padahal tool sudah tidak ditawarkan.
-                throw $this->invalidProviderResponse($model, $result['status'], $result['duration_ms'], $result['request_id']);
+                throw $this->invalidProviderResponse(
+                    $model,
+                    $result['status'],
+                    $result['duration_ms'],
+                    $result['request_id'],
+                    $geminiRound,
+                );
             }
+
+            $this->assertExecutionBudgetAvailable($deadline, $correlationId, $geminiRound);
 
             // Protokol Gemini: model turn yang memuat functionCall harus
             // diekspor kembali apa adanya sebelum functionResponse dikirim.
@@ -215,7 +247,13 @@ class GeminiProvider implements AiToolCallingProvider
                 $name = $functionCall['name'] ?? null;
                 if (! \is_string($name) || trim($name) === '') {
                     // Tanpa nama, function call tidak dapat dijawab dengan aman.
-                    throw $this->invalidProviderResponse($model, $result['status'], $result['duration_ms'], $result['request_id']);
+                    throw $this->invalidProviderResponse(
+                        $model,
+                        $result['status'],
+                        $result['duration_ms'],
+                        $result['request_id'],
+                        $geminiRound,
+                    );
                 }
 
                 $id = $functionCall['id'] ?? null;
@@ -226,18 +264,30 @@ class GeminiProvider implements AiToolCallingProvider
                 ];
             }
 
-            $rounds++;
-            $limitReached = $rounds > $maxRounds;
+            $toolRounds++;
+            $limitReached = $toolRounds > $maxRounds;
             $responseParts = [];
+            $this->diagnostics->setPhase('processing_function_calls');
 
             // Eksekusi berurutan, tidak paralel, agar urutan dan dependensi
             // antar tool tetap terjaga.
             foreach ($parsedCalls as $call) {
+                $totalToolCalls++;
+                $this->diagnostics->setToolCallCount($totalToolCalls);
+
                 if ($limitReached || $calls >= $maxCalls) {
                     $limitReached = true;
                     $responseParts[] = $this->functionResponsePart($call, [
                         'error' => ['message' => 'Batas pemanggilan tool sudah tercapai. Gunakan hasil tool yang sudah diterima untuk menyusun jawaban.'],
                     ]);
+                    $this->logToolExecution(
+                        $call['name'],
+                        $geminiRound,
+                        $totalToolCalls,
+                        hrtime(true),
+                        'blocked',
+                        'tool_call_limit_reached',
+                    );
 
                     continue;
                 }
@@ -248,27 +298,55 @@ class GeminiProvider implements AiToolCallingProvider
                     $responseParts[] = $this->functionResponsePart($call, [
                         'error' => ['message' => 'Argumen tool tidak valid. Periksa kembali parameter sesuai skema tool yang tersedia.'],
                     ]);
+                    $this->logToolExecution(
+                        $call['name'],
+                        $geminiRound,
+                        $totalToolCalls,
+                        hrtime(true),
+                        'rejected',
+                        'invalid_tool_arguments',
+                    );
 
                     continue;
                 }
 
+                $this->diagnostics->setExecutedToolCallCount($calls);
+                $toolStartedAt = hrtime(true);
+                $this->diagnostics->setPhase('financial_tool');
+
                 try {
                     $toolResult = $executor->execute($call['name'], $call['args']);
                     $responseParts[] = $this->functionResponsePart($call, ['result' => $toolResult]);
+                    $this->logToolExecution(
+                        $call['name'],
+                        $geminiRound,
+                        $totalToolCalls,
+                        $toolStartedAt,
+                        'success',
+                        null,
+                    );
                 } catch (FinancialToolException $exception) {
                     // Pesan dan errors dari FinancialToolException sudah berbahasa
                     // Indonesia dan tidak memuat detail internal.
                     $responseParts[] = $this->functionResponsePart($call, $this->toolErrorPayload($exception));
+                    $this->logToolExecution(
+                        $call['name'],
+                        $geminiRound,
+                        $totalToolCalls,
+                        $toolStartedAt,
+                        'rejected',
+                        'financial_tool_rejected',
+                    );
                 } catch (\Throwable $exception) {
-                    Log::error('AI financial tool execution failed.', [
-                        'service' => self::SERVICE_NAME,
-                        'provider' => $this->name(),
-                        'model' => $model,
-                        'tool' => $call['name'],
-                        'exception' => $exception::class,
-                        'error_category' => 'tool_execution_failed',
-                        'request_id' => $result['request_id'],
-                    ]);
+                    $this->logToolExecution(
+                        $call['name'],
+                        $geminiRound,
+                        $totalToolCalls,
+                        $toolStartedAt,
+                        'failed',
+                        'tool_execution_failed',
+                        $exception::class,
+                    );
 
                     $responseParts[] = $this->functionResponsePart($call, [
                         'error' => ['message' => 'Tool keuangan gagal dijalankan. Silakan sampaikan bahwa data belum dapat diambil.'],
@@ -278,9 +356,17 @@ class GeminiProvider implements AiToolCallingProvider
 
             $contents[] = ['role' => 'user', 'parts' => $responseParts];
 
+            // After the last permitted round or call, synthesize immediately.
+            // The model's functionCall turn and every functionResponse remain
+            // in the transcript, so Gemini can still produce a grounded answer.
+            $limitReached = $limitReached || $toolRounds >= $maxRounds || $calls >= $maxCalls;
+
             if ($limitReached) {
                 $contents[] = ['role' => 'user', 'parts' => [['text' => self::FINAL_ANSWER_INSTRUCTION]]];
                 $forceFinalAnswer = true;
+                $this->diagnostics->setPhase('final_synthesis');
+            } else {
+                $this->diagnostics->setPhase('awaiting_gemini_after_tools');
             }
         }
     }
@@ -290,50 +376,29 @@ class GeminiProvider implements AiToolCallingProvider
      * beserta metadata logging yang aman (tanpa body dan tanpa API key).
      *
      * @param  array<string, mixed>  $body
-     * @param  float|null  $deadline  Batas waktu absolut (epoch detik pecahan)
-     *                                untuk seluruh giliran chat; null bila PHP
-     *                                tidak memberi batas eksekusi.
+     * @param  int|float  $deadline  Batas absolut monotonic dalam nanodetik.
+     * @param  string  $correlationId  ID yang sama untuk seluruh giliran chat.
+     * @param  int  $round  Nomor request Gemini dalam giliran chat.
      * @return array{payload: array<string, mixed>, status: int, duration_ms: int, request_id: string}
      *
      * @throws AiChatException
      */
-    private function request(array $body, ?float $deadline = null): array
+    private function request(array $body, int|float $deadline, string $correlationId, int $round): array
     {
-        $requestId = $this->diagnostics->correlationId();
+        $requestId = $correlationId;
         $startedAt = hrtime(true);
         $model = trim($this->model);
         $endpoint = rtrim($this->baseUrl, '/').'/models/'.rawurlencode($model).':generateContent';
 
         $timeout = max(1, $this->timeout);
         $connectTimeout = max(1, $this->connectTimeout);
+        $remainingSeconds = $this->assertExecutionBudgetAvailable($deadline, $correlationId, $round);
 
-        if ($deadline !== null) {
-            $remainingSeconds = $deadline - microtime(true);
-
-            // Batas eksekusi PHP hampir habis: berhenti sekarang dengan respons
-            // terkendali, bukan menunggu PHP mematikan request (fatal HTTP 500).
-            if ($remainingSeconds <= self::EXECUTION_SAFETY_MARGIN_SECONDS) {
-                Log::warning('AI chat execution budget exhausted.', [
-                    'service' => self::SERVICE_NAME,
-                    'provider' => $this->name(),
-                    'model' => $model,
-                    'error_category' => 'execution_budget_exhausted',
-                    'duration_ms' => $this->diagnostics->durationMs($startedAt),
-                    'request_id' => $requestId,
-                ]);
-
-                throw new AiChatException(
-                    'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.',
-                    504,
-                );
-            }
-
-            $timeout = min(
-                $timeout,
-                max(1, (int) floor($remainingSeconds - self::EXECUTION_SAFETY_MARGIN_SECONDS)),
-            );
-            $connectTimeout = min($connectTimeout, $timeout);
-        }
+        $timeout = min(
+            $timeout,
+            max(1, (int) floor($remainingSeconds - self::EXECUTION_SAFETY_MARGIN_SECONDS)),
+        );
+        $connectTimeout = min($connectTimeout, $timeout);
 
         try {
             $response = Http::withHeaders([
@@ -350,8 +415,10 @@ class GeminiProvider implements AiToolCallingProvider
                 'service' => self::SERVICE_NAME,
                 'provider' => $this->name(),
                 'model' => $model,
+                'round' => $round,
                 'exception' => $exception::class,
                 'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'correlation_id' => $correlationId,
                 'request_id' => $requestId,
             ], $classification));
 
@@ -371,9 +438,11 @@ class GeminiProvider implements AiToolCallingProvider
                 'service' => self::SERVICE_NAME,
                 'provider' => $this->name(),
                 'model' => $model,
+                'round' => $round,
                 'exception' => $exception::class,
                 'error_category' => 'unexpected_error',
                 'duration_ms' => $this->diagnostics->durationMs($startedAt),
+                'correlation_id' => $correlationId,
                 'request_id' => $requestId,
             ]);
 
@@ -386,12 +455,23 @@ class GeminiProvider implements AiToolCallingProvider
         $durationMs = $this->diagnostics->durationMs($startedAt);
 
         if ($response->failed()) {
-            throw $this->providerError($response, $model, $durationMs, $requestId);
+            throw $this->providerError($response, $model, $durationMs, $requestId, $round);
         }
+
+        Log::info('AI chat provider request completed.', [
+            'service' => self::SERVICE_NAME,
+            'provider' => $this->name(),
+            'model' => $model,
+            'round' => $round,
+            'http_status' => $response->status(),
+            'duration_ms' => $durationMs,
+            'correlation_id' => $correlationId,
+            'request_id' => $requestId,
+        ]);
 
         $payload = $response->json();
         if (! \is_array($payload)) {
-            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId);
+            throw $this->invalidProviderResponse($model, $response->status(), $durationMs, $requestId, $round);
         }
 
         return [
@@ -400,6 +480,36 @@ class GeminiProvider implements AiToolCallingProvider
             'duration_ms' => $durationMs,
             'request_id' => $requestId,
         ];
+    }
+
+    private function assertExecutionBudgetAvailable(
+        int|float $deadline,
+        string $correlationId,
+        int $round,
+    ): float {
+        $remainingSeconds = ($deadline - hrtime(true)) / self::NANOSECONDS_PER_SECOND;
+
+        // Keep a minimum one-second provider request plus the response safety margin.
+        if ($remainingSeconds <= self::EXECUTION_SAFETY_MARGIN_SECONDS + 1) {
+            $this->diagnostics->setPhase('deadline_exhausted');
+            Log::warning('AI chat execution budget exhausted.', [
+                'service' => self::SERVICE_NAME,
+                'provider' => $this->name(),
+                'model' => trim($this->model),
+                'round' => $round,
+                'error_category' => 'execution_budget_exhausted',
+                'duration_ms' => $this->diagnostics->durationMs($this->diagnostics->chatTurnStartedAt()),
+                'correlation_id' => $correlationId,
+                'request_id' => $correlationId,
+            ]);
+
+            throw new AiChatException(
+                'Layanan i-AI tidak merespons tepat waktu. Silakan coba lagi.',
+                504,
+            );
+        }
+
+        return $remainingSeconds;
     }
 
     /**
@@ -412,22 +522,17 @@ class GeminiProvider implements AiToolCallingProvider
     }
 
     /**
-     * Batas waktu absolut (epoch detik pecahan) untuk satu giliran chat,
-     * dihitung sejak request HTTP masuk sehingga waktu bootstrap, autentikasi,
-     * penyimpanan pesan, dan seluruh putaran function calling ikut terhitung.
+     * Batas absolut monotonic satu giliran chat, dihitung dari awal giliran
+     * pada request Laravel atau dari saat ini untuk pemanggilan non-HTTP.
      */
-    protected function executionDeadline(): ?float
+    protected function executionDeadline(): int|float
     {
         $limit = $this->executionTimeLimit();
-        $requestStartedAt = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
-        $startedAt = \is_float($requestStartedAt) ? $requestStartedAt : microtime(true);
         $chatBudget = max(1, $this->chatTimeout);
+        $budget = $limit > 0 ? min($limit, $chatBudget) : $chatBudget;
 
-        if ($limit <= 0) {
-            return $startedAt + $chatBudget;
-        }
-
-        return $startedAt + min($limit, $chatBudget);
+        return $this->diagnostics->chatTurnStartedAt()
+            + ($budget * self::NANOSECONDS_PER_SECOND);
     }
 
     /**
@@ -635,6 +740,45 @@ class GeminiProvider implements AiToolCallingProvider
         return ['functionResponse' => $functionResponse];
     }
 
+    private function logToolExecution(
+        string $tool,
+        int $round,
+        int $callNumber,
+        int|float $startedAt,
+        string $outcome,
+        ?string $errorCategory,
+        ?string $exception = null,
+    ): void {
+        $safeToolName = preg_match('/^[a-zA-Z0-9_]{1,64}$/', $tool) === 1
+            ? $tool
+            : 'invalid_tool_name';
+        $context = [
+            'service' => self::SERVICE_NAME,
+            'provider' => $this->name(),
+            'round' => $round,
+            'tool_call_count' => $callNumber,
+            'tool' => $safeToolName,
+            'outcome' => $outcome,
+            'duration_ms' => $this->diagnostics->durationMs($startedAt),
+            'correlation_id' => $this->diagnostics->correlationId(),
+            'request_id' => $this->diagnostics->correlationId(),
+        ];
+
+        if ($errorCategory !== null) {
+            $context['error_category'] = $errorCategory;
+        }
+
+        if ($exception !== null) {
+            $context['exception'] = $exception;
+        }
+
+        Log::log(
+            $outcome === 'success' ? 'info' : ($outcome === 'failed' ? 'error' : 'warning'),
+            'AI financial tool execution completed.',
+            $context,
+        );
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -688,16 +832,23 @@ class GeminiProvider implements AiToolCallingProvider
         return $usage;
     }
 
-    private function providerError(Response $response, string $model, int $durationMs, string $requestId): AiChatException
-    {
+    private function providerError(
+        Response $response,
+        string $model,
+        int $durationMs,
+        string $requestId,
+        int $round,
+    ): AiChatException {
         $status = $response->status();
         Log::warning('AI chat provider returned an error.', [
             'service' => self::SERVICE_NAME,
             'provider' => $this->name(),
             'model' => $model,
+            'round' => $round,
             'http_status' => $status,
             'error_category' => $this->diagnostics->classifyHttpStatus($status),
             'duration_ms' => $durationMs,
+            'correlation_id' => $requestId,
             'request_id' => $requestId,
         ]);
 
@@ -735,15 +886,22 @@ class GeminiProvider implements AiToolCallingProvider
         );
     }
 
-    private function invalidProviderResponse(string $model, int $status, int $durationMs, string $requestId): AiChatException
-    {
+    private function invalidProviderResponse(
+        string $model,
+        int $status,
+        int $durationMs,
+        string $requestId,
+        int $round = 1,
+    ): AiChatException {
         Log::warning('AI chat provider returned an invalid response.', [
             'service' => self::SERVICE_NAME,
             'provider' => $this->name(),
             'model' => $model,
+            'round' => $round,
             'http_status' => $status,
             'error_category' => 'invalid_response',
             'duration_ms' => $durationMs,
+            'correlation_id' => $requestId,
             'request_id' => $requestId,
         ]);
 

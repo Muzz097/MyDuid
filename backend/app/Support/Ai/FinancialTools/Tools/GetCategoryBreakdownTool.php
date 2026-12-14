@@ -69,7 +69,7 @@ class GetCategoryBreakdownTool extends AbstractFinancialTool
         $type = (string) ($input['type'] ?? 'expense');
         $sortBy = (string) ($input['sort_by'] ?? 'amount');
 
-        $breakdown = $this->reports->categories($user, $period->from, $period->to, $type);
+        $breakdown = $this->reports->categoryBreakdown($user, $period->from, $period->to, $type);
         $byAmount = $this->mapCategories($breakdown['by_amount']);
         $byCount = $this->mapCategories($breakdown['by_count']);
 

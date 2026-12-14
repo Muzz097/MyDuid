@@ -31,6 +31,7 @@ class AiConversationOrchestrator
         private readonly AiSystemPrompt $systemPrompt,
         private readonly FinancialToolRegistry $financialTools,
         private readonly StructuredInsightBuilder $insights,
+        private readonly AiDiagnostics $diagnostics,
     ) {}
 
     /**
@@ -42,9 +43,13 @@ class AiConversationOrchestrator
      */
     public function chat(AiConversation $conversation, string $content, ?string $clientMessageId = null): AiChatTurn
     {
+        $this->diagnostics->ensureChatTurn();
+        $this->diagnostics->setPhase('provider_configuration');
+
         // Gagal lebih awal sebelum menyimpan apa pun bila konfigurasi belum siap.
         $this->provider->assertConfigured();
 
+        $this->diagnostics->setPhase('persisting_user_message');
         $userMessage = $this->conversations->appendUserMessage($conversation, $content, $clientMessageId);
 
         // Retry dengan idempotency key yang sama tidak memanggil provider lagi.
@@ -55,16 +60,19 @@ class AiConversationOrchestrator
             }
         }
 
+        $this->diagnostics->setPhase('loading_conversation_context');
         $maxContextMessages = max(1, min((int) config('ai.max_context_messages', 20), 100));
         $messages = $this->conversations->contextMessages($conversation, $maxContextMessages);
 
         try {
+            $this->diagnostics->setPhase('provider');
             $result = $this->reply($conversation, $messages);
         } catch (AiChatException $exception) {
             // Beri tahu klien bahwa pesan pengguna sudah tersimpan.
             throw $exception->withUserMessage($userMessage);
         }
 
+        $this->diagnostics->setPhase('persisting_assistant_message');
         $assistantMessage = $this->appendAssistantMessage($conversation, $userMessage, $result);
 
         return new AiChatTurn($userMessage, $assistantMessage, $conversation->refresh());

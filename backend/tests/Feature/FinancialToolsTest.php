@@ -4,9 +4,11 @@ use App\Exceptions\FinancialToolException;
 use App\Exceptions\UnknownFinancialToolException;
 use App\Models\User;
 use App\Services\BalanceService;
+use App\Services\ReportService;
 use App\Support\Ai\FinancialTools\FinancialToolRegistry;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 
 uses(RefreshDatabase::class);
 
@@ -184,6 +186,51 @@ it('menghitung breakdown kategori split allocation tanpa double counting', funct
     expect($byCount['sort_by'])->toBe('count')
         ->and($byCount['categories'][0]['name'])->toBe('Transportasi')
         ->and($byCount['categories'][0]['count'])->toBe(3);
+});
+
+it('matches report category totals without querying the comparison period for AI', function () {
+    $user = User::factory()->create();
+    financialToolSeed($user);
+    financialToolOtherUserData(User::factory()->create());
+
+    $reports = app(ReportService::class);
+    $legacy = $reports->categories(
+        $user,
+        Carbon::parse('2026-11-01', 'Asia/Jakarta'),
+        Carbon::parse('2026-11-30', 'Asia/Jakarta'),
+        'expense',
+    );
+    $fields = ['category_id', 'name', 'amount', 'count', 'average', 'share_percent'];
+    $expectedByAmount = array_map(
+        fn (array $row) => array_intersect_key($row, array_flip($fields)),
+        $legacy['by_amount'],
+    );
+    $expectedByCount = array_map(
+        fn (array $row) => array_intersect_key($row, array_flip($fields)),
+        $legacy['by_count'],
+    );
+
+    $connection = DB::connection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+
+    try {
+        $result = $this->registry->execute($user, 'get_category_breakdown', [
+            'period' => 'custom',
+            'from' => '2026-11-01',
+            'to' => '2026-11-30',
+            'type' => 'expense',
+        ]);
+        $queryCount = count($connection->getQueryLog());
+    } finally {
+        $connection->disableQueryLog();
+    }
+
+    expect($result['categories'])->toBe($expectedByAmount)
+        ->and($result['top_by_count'])->toBe($expectedByCount[0])
+        ->and($result['top_by_amount'])->toBe($expectedByAmount[0])
+        ->and($queryCount)->toBe(2)
+        ->and(array_column($result['categories'], 'name'))->not->toContain('Lain');
 });
 
 it('mengembalikan aktivitas dompet dengan saldo otoritatif dan transfer terpisah', function () {
