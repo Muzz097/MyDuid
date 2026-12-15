@@ -53,7 +53,11 @@ class StructuredInsightBuilder
         }
 
         $tools = array_values(array_unique(array_column($sources, 'tool')));
-        $type = \count($tools) === 1 ? $sources[0]['insight_type'] : 'combined';
+        // Beberapa sumber berarti beberapa hasil tool, termasuk saat tool yang
+        // sama dipanggil untuk periode berbeda (misalnya perbandingan bulan).
+        // Sumber tersebut harus tetap ditampilkan terpisah agar periode dan
+        // metriknya tidak tercampur.
+        $type = \count($sources) === 1 ? $sources[0]['insight_type'] : 'combined';
 
         $period = null;
         $hasData = false;

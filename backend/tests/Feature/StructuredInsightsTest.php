@@ -328,3 +328,53 @@ it('mengembalikan insight yang sama pada retry idempoten tanpa memanggil provide
     // Satu putaran tool + satu jawaban final, tidak diulang pada retry.
     Http::assertSentCount(2);
 });
+
+it('memisahkan beberapa pemanggilan tool yang sama per periode sebagai combined', function () {
+    siSeedUserData($this->user);
+
+    // Tambah data Oktober agar perbandingan dua periode punya angka berbeda.
+    $wallet = $this->user->wallets()->firstOrFail();
+    $category = $this->user->categories()->where('type', 'expense')->firstOrFail();
+    $this->user->transactions()->create([
+        'wallet_id' => $wallet->id, 'category_id' => $category->id, 'type' => 'expense',
+        'amount' => 400000, 'transaction_date' => '2026-10-10', 'notes' => 'Makan Oktober',
+    ]);
+
+    $conversation = siConversationFor($this->user);
+
+    siFakeGemini([
+        siFunctionCallResponse([
+            [
+                'name' => 'get_financial_summary',
+                'args' => ['period' => 'custom', 'from' => '2026-10-01', 'to' => '2026-10-31'],
+                'id' => 'call-1',
+            ],
+            [
+                'name' => 'get_financial_summary',
+                'args' => ['period' => 'custom', 'from' => '2026-11-01', 'to' => '2026-11-30'],
+                'id' => 'call-2',
+            ],
+        ]),
+        siTextResponse('Pengeluaran Oktober lebih kecil daripada November.'),
+    ]);
+
+    $response = $this->actingAs($this->user)->postJson("/api/ai/conversations/{$conversation->id}/chat", [
+        'content' => 'Bandingkan pengeluaran Oktober dan November 2026.',
+    ])->assertOk();
+
+    $insight = siInsightFromResponse($response);
+
+    expect($insight['type'])->toBe('combined')
+        ->and($insight['source_tools'])->toBe(['get_financial_summary'])
+        ->and($insight['record_count'])->toBeNull()
+        ->and($insight['sources'])->toHaveCount(2);
+
+    $sources = collect($insight['sources']);
+    $october = $sources->firstWhere('period.from', '2026-10-01');
+    $november = $sources->firstWhere('period.from', '2026-11-01');
+
+    expect($october['period']['to'])->toBe('2026-10-31')
+        ->and(collect($october['metrics'])->firstWhere('key', 'expense')['amount'])->toBe(400000)
+        ->and($november['period']['to'])->toBe('2026-11-30')
+        ->and(collect($november['metrics'])->firstWhere('key', 'expense')['amount'])->toBe(150000);
+});

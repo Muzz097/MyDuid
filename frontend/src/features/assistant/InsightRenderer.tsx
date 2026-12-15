@@ -10,6 +10,7 @@ import {
 import type {
   InsightBreakdownItem,
   InsightMetric,
+  InsightPeriod,
   InsightSource,
   InsightTransactionReference,
   StructuredInsight,
@@ -51,12 +52,13 @@ function formatDate(value: string): string {
   }).format(date)
 }
 
-function formatPeriod(insight: StructuredInsight): string | null {
-  if (!insight.period) return null
-  if (insight.period.label) return insight.period.label
+function formatPeriod(period: InsightPeriod | null): string | null {
+  if (!period) return null
+  // "Rentang khusus" hanya penanda jenis periode; tampilkan tanggal aslinya.
+  if (period.label && period.label !== 'Rentang khusus') return period.label
 
-  const from = formatDate(insight.period.from)
-  const to = formatDate(insight.period.to)
+  const from = formatDate(period.from)
+  const to = formatDate(period.to)
   return from === to ? from : `${from} – ${to}`
 }
 
@@ -424,11 +426,23 @@ export function CombinedInsight({ insight }: { insight: StructuredInsight }) {
 
   return (
     <div className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-card shadow-xs">
-      {sources.map((source, index) => (
-        <div key={`${source.tool}-${index}`} className="p-3 sm:p-4">
-          <InsightByType type={source.insight_type as StructuredInsight['type']} data={source} />
-        </div>
-      ))}
+      {sources.map((source, index) => {
+        const period = formatPeriod(source.period)
+
+        return (
+          <div key={`${source.tool}-${index}`} className="space-y-3 p-3 sm:p-4">
+            {period ? (
+              <p className="px-1 text-[11px] font-medium text-ink-soft">
+                {period}
+              </p>
+            ) : null}
+            <InsightByType
+              type={source.insight_type as StructuredInsight['type']}
+              data={source}
+            />
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -442,7 +456,10 @@ export function InsightRenderer({ insight }: InsightRendererProps) {
     return null
   }
 
-  const period = formatPeriod(insight)
+  // Insight gabungan menampilkan periode per sumber agar dua periode tidak
+  // tertukar menjadi satu label.
+  const period =
+    insight.type === 'combined' ? null : formatPeriod(insight.period)
   const content =
     insight.type === 'combined' ? (
       <CombinedInsight insight={insight} />
