@@ -104,7 +104,7 @@ function financialToolOtherUserData(User $other): void
     ]);
 }
 
-it('mendefinisikan lima tool read-only dengan skema yang menolak properti tambahan', function () {
+it('mendefinisikan enam tool read-only dengan skema yang menolak properti tambahan', function () {
     $definitions = $this->registry->definitions();
 
     expect($this->registry->names())->toBe([
@@ -113,15 +113,33 @@ it('mendefinisikan lima tool read-only dengan skema yang menolak properti tambah
         'get_wallet_activity',
         'get_largest_expense',
         'get_recent_transactions',
-    ])->and($definitions)->toHaveCount(5);
+        'get_spending_trends',
+    ])->and($definitions)->toHaveCount(6);
 
     foreach ($definitions as $definition) {
         expect($definition['name'])->toBeString()
             ->and($definition['description'])->toBeString()
             ->and($definition['parameters']['type'])->toBe('object')
-            ->and($definition['parameters']['additionalProperties'])->toBeFalse()
-            ->and($definition['parameters']['properties'])->toHaveKey('period');
+            ->and($definition['parameters']['additionalProperties'])->toBeFalse();
     }
+
+    $periodTools = collect($definitions)->whereIn('name', [
+        'get_financial_summary',
+        'get_category_breakdown',
+        'get_wallet_activity',
+        'get_largest_expense',
+        'get_recent_transactions',
+    ]);
+
+    foreach ($periodTools as $definition) {
+        expect($definition['parameters']['properties'])->toHaveKey('period');
+    }
+
+    $trends = collect($definitions)->firstWhere('name', 'get_spending_trends');
+    expect($trends['parameters']['properties'])->toHaveKey('months')
+        ->and($trends['parameters']['properties']['months']['minimum'])->toBe(3)
+        ->and($trends['parameters']['properties']['months']['maximum'])->toBe(12)
+        ->and($trends['parameters']['properties']['months']['default'])->toBe(6);
 });
 
 it('mengembalikan ringkasan bulan berjalan dan bulan lalu dengan periode eksplisit', function () {

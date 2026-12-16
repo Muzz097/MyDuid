@@ -23,6 +23,7 @@ class StructuredInsightBuilder
         'get_wallet_activity' => 'wallet_activity',
         'get_largest_expense' => 'largest_expense',
         'get_recent_transactions' => 'recent_transactions',
+        'get_spending_trends' => 'spending_trends',
     ];
 
     /**
@@ -64,6 +65,7 @@ class StructuredInsightBuilder
         $metrics = [];
         $breakdown = [];
         $references = [];
+        $series = [];
 
         foreach ($sources as $source) {
             if ($period === null && $source['period'] !== null) {
@@ -74,9 +76,13 @@ class StructuredInsightBuilder
             $metrics = array_merge($metrics, $source['metrics']);
             $breakdown = array_merge($breakdown, $source['breakdown']);
             $references = array_merge($references, $source['references']);
+
+            if (\is_array($source['series'] ?? null)) {
+                $series[] = $source['series'];
+            }
         }
 
-        return [
+        $insight = [
             'version' => self::VERSION,
             'type' => $type,
             'facts_origin' => 'backend_financial_tools',
@@ -91,6 +97,14 @@ class StructuredInsightBuilder
             'sources' => $sources,
             'interpretation' => $interpretation,
         ];
+
+        // Deret waktu hanya ditambahkan bila ada tool tren, sehingga kontrak
+        // insight lama tetap sama untuk sumber lain.
+        if ($series !== []) {
+            $insight['series'] = $series;
+        }
+
+        return $insight;
     }
 
     /**
@@ -105,6 +119,7 @@ class StructuredInsightBuilder
             'get_wallet_activity' => $this->walletSource($result),
             'get_largest_expense' => $this->largestExpenseSource($result),
             'get_recent_transactions' => $this->recentTransactionsSource($result),
+            'get_spending_trends' => $this->spendingTrendsSource($result),
             default => null,
         };
     }
@@ -323,6 +338,146 @@ class StructuredInsightBuilder
             'breakdown' => [],
             'references' => $references,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     * @return array<string, mixed>
+     */
+    private function spendingTrendsSource(array $result): array
+    {
+        $tool = 'get_spending_trends';
+        $metrics = [];
+
+        $average = $this->amount($result['average_expense'] ?? null);
+        if ($average !== null) {
+            $metrics[] = $this->metric(
+                'average_monthly_expense',
+                'Rata-rata pengeluaran bulanan (bulan lengkap)',
+                $average,
+                $tool,
+            );
+        }
+
+        $highest = $this->monthExpense($result['highest_expense_month'] ?? null);
+        if ($highest !== null) {
+            $metric = $this->metric('highest_expense_month', 'Pengeluaran bulan tertinggi', $highest['amount'], $tool);
+            $metric['month'] = $highest['month'];
+            $metrics[] = $metric;
+        }
+
+        $lowest = $this->monthExpense($result['lowest_expense_month'] ?? null);
+        if ($lowest !== null) {
+            $metric = $this->metric('lowest_expense_month', 'Pengeluaran bulan terendah', $lowest['amount'], $tool);
+            $metric['month'] = $lowest['month'];
+            $metrics[] = $metric;
+        }
+
+        $monthly = [];
+        $rows = \is_array($result['monthly'] ?? null) ? $result['monthly'] : [];
+
+        foreach ($rows as $row) {
+            if (! \is_array($row)) {
+                continue;
+            }
+
+            $month = $row['month'] ?? null;
+            $income = $this->amount($row['income'] ?? null);
+            $expense = $this->amount($row['expense'] ?? null);
+
+            if (! \is_string($month) || $month === '' || $income === null || $expense === null) {
+                continue;
+            }
+
+            $monthly[] = [
+                'month' => $month,
+                'income' => $income,
+                'expense' => $expense,
+                'is_partial' => (bool) ($row['is_partial'] ?? false),
+                'source_tool' => $tool,
+            ];
+        }
+
+        $weekday = [];
+        $weekdayRows = \is_array($result['weekday_pattern'] ?? null) ? $result['weekday_pattern'] : [];
+
+        foreach ($weekdayRows as $row) {
+            if (! \is_array($row)) {
+                continue;
+            }
+
+            $isoWeekday = $row['iso_weekday'] ?? null;
+            $key = $row['key'] ?? null;
+            $total = $this->amount($row['total'] ?? null);
+            $count = $this->count($row['count'] ?? null);
+            $averagePerOccurrence = $this->count($row['average_per_occurrence'] ?? null);
+
+            if (
+                ! \is_int($isoWeekday) || $isoWeekday < 1 || $isoWeekday > 7
+                || ! \is_string($key) || $key === ''
+                || $total === null || $count === null || $averagePerOccurrence === null
+            ) {
+                continue;
+            }
+
+            $weekday[] = [
+                'iso_weekday' => $isoWeekday,
+                'key' => $key,
+                'total' => $total,
+                'count' => $count,
+                'average_per_occurrence' => $averagePerOccurrence,
+                'source_tool' => $tool,
+            ];
+        }
+
+        $partialMonths = [];
+        $partialRows = \is_array($result['partial_months'] ?? null) ? $result['partial_months'] : [];
+
+        foreach ($partialRows as $month) {
+            if (\is_string($month) && $month !== '') {
+                $partialMonths[] = $month;
+            }
+        }
+
+        $period = $this->period($result['period'] ?? null);
+
+        return [
+            'tool' => $tool,
+            'insight_type' => 'spending_trends',
+            'period' => $period,
+            'record_count' => null,
+            'has_data' => (bool) ($result['has_data'] ?? ($monthly !== [])),
+            'metrics' => $metrics,
+            'breakdown' => [],
+            'references' => [],
+            'series' => [
+                'source_tool' => $tool,
+                'period' => $period,
+                'monthly' => $monthly,
+                'weekday_pattern' => $weekday,
+                'month_over_month_change_percent' => $this->percent($result['month_over_month_change_percent'] ?? null),
+                'partial_months' => $partialMonths,
+            ],
+        ];
+    }
+
+    /**
+     * @return array{month: string, amount: int}|null
+     */
+    private function monthExpense(mixed $value): ?array
+    {
+        if (! \is_array($value)) {
+            return null;
+        }
+
+        $month = $value['month'] ?? null;
+        $amount = $this->amount($value['expense'] ?? null);
+
+        if (! \is_string($month) || $month === '' || $amount === null) {
+            return null;
+        }
+
+        return ['month' => $month, 'amount' => $amount];
     }
 
     /**

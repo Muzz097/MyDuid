@@ -9,6 +9,7 @@ use App\Support\Ai\FinancialTools\Tools\GetCategoryBreakdownTool;
 use App\Support\Ai\FinancialTools\Tools\GetFinancialSummaryTool;
 use App\Support\Ai\FinancialTools\Tools\GetLargestExpenseTool;
 use App\Support\Ai\FinancialTools\Tools\GetRecentTransactionsTool;
+use App\Support\Ai\FinancialTools\Tools\GetSpendingTrendsTool;
 use App\Support\Ai\FinancialTools\Tools\GetWalletActivityTool;
 
 /**
@@ -29,8 +30,9 @@ class FinancialToolRegistry
         GetWalletActivityTool $walletActivity,
         GetLargestExpenseTool $largestExpense,
         GetRecentTransactionsTool $recentTransactions,
+        GetSpendingTrendsTool $spendingTrends,
     ) {
-        foreach ([$summary, $categoryBreakdown, $walletActivity, $largestExpense, $recentTransactions] as $tool) {
+        foreach ([$summary, $categoryBreakdown, $walletActivity, $largestExpense, $recentTransactions, $spendingTrends] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }

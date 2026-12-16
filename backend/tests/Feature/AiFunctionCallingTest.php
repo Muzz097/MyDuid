@@ -200,7 +200,7 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         ->and($conversation->messages()->where('role', AiMessage::ROLE_USER)->count())->toBe(1)
         ->and($conversation->messages()->where('role', AiMessage::ROLE_ASSISTANT)->count())->toBe(1);
 
-    // Request pertama memuat kelima deklarasi tool dari FinancialToolRegistry.
+    // Request pertama memuat keenam deklarasi tool dari FinancialToolRegistry.
     $firstPayload = $requests[0]->data();
     expect(array_column($firstPayload['tools'][0]['functionDeclarations'], 'name'))->toBe([
         'get_financial_summary',
@@ -208,6 +208,7 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         'get_wallet_activity',
         'get_largest_expense',
         'get_recent_transactions',
+        'get_spending_trends',
     ]);
     expect(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
 
@@ -224,6 +225,130 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
     foreach ($requests as $request) {
         expect(str_contains($request->body(), '888888'))->toBeFalse();
     }
+});
+
+it('menjawab pesan pertama pada percakapan baru walau tool dipanggil tanpa argumen', function () {
+    $requests = aiFcFakeGemini([
+        aiFcFunctionCallResponse([
+            ['name' => 'get_spending_trends', 'args' => []],
+        ]),
+        aiFcTextResponse('Bulan dengan pengeluaran tertinggi belum bisa ditentukan karena datanya masih kosong.'),
+    ]);
+
+    $created = $this->actingAs($this->user)
+        ->postJson('/api/ai/conversations')
+        ->assertCreated()
+        ->json('data');
+
+    $response = $this->actingAs($this->user)->postJson("/api/ai/conversations/{$created['id']}/chat", [
+        'content' => 'Dibulan apa, pengeluaran ku paling tinggi?',
+        'client_message_id' => 'msg_new_conversation_first_turn',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.conversation.id', $created['id'])
+        ->assertJsonPath('data.conversation.message_count', 2)
+        ->assertJsonPath('data.assistant_message.role', AiMessage::ROLE_ASSISTANT)
+        ->assertJsonPath('data.assistant_message.content', 'Bulan dengan pengeluaran tertinggi belum bisa ditentukan karena datanya masih kosong.');
+
+    $conversation = AiConversation::query()->findOrFail($created['id']);
+    expect($conversation->messages()->count())->toBe(2)
+        ->and($conversation->messages()->where('role', AiMessage::ROLE_USER)->count())->toBe(1)
+        ->and($conversation->messages()->where('role', AiMessage::ROLE_ASSISTANT)->count())->toBe(1)
+        ->and($conversation->messages()->where('role', AiMessage::ROLE_USER)->value('content'))
+        ->toBe('Dibulan apa, pengeluaran ku paling tinggi?');
+
+    // Regresi: args kosong dari Gemini harus diputar ulang sebagai {} agar
+    // request round 2 tidak ditolak Gemini dengan 400 INVALID_ARGUMENT.
+    $secondBody = json_decode($requests[1]->body(), false, 512, JSON_THROW_ON_ERROR);
+    $echoedArgs = $secondBody->contents[1]->parts[0]->functionCall->args;
+
+    expect($echoedArgs)->toBeInstanceOf(stdClass::class)
+        ->and(json_encode($echoedArgs))->toBe('{}');
+});
+
+it('menjaga konteks tiga percakapan baru tetap terpisah saat dibuat berurutan', function () {
+    $requests = aiFcFakeGemini([
+        aiFcTextResponse('Jawaban untuk percakapan A.'),
+        aiFcTextResponse('Jawaban untuk percakapan B.'),
+        aiFcTextResponse('Jawaban untuk percakapan C.'),
+        aiFcTextResponse('Jawaban lanjutan percakapan A.'),
+    ]);
+
+    $this->actingAs($this->user);
+
+    $ids = [];
+    foreach (['A', 'B', 'C'] as $label) {
+        $ids[$label] = $this->postJson('/api/ai/conversations')
+            ->assertCreated()
+            ->json('data.id');
+    }
+
+    foreach (['A' => 'Pertanyaan pertama A', 'B' => 'Pertanyaan pertama B', 'C' => 'Pertanyaan pertama C'] as $label => $content) {
+        $this->postJson("/api/ai/conversations/{$ids[$label]}/chat", [
+            'content' => $content,
+            'client_message_id' => 'msg-'.strtolower($label).'-1',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.assistant_message.content', 'Jawaban untuk percakapan '.$label.'.')
+            ->assertJsonPath('data.conversation.message_count', 2);
+    }
+
+    $this->postJson("/api/ai/conversations/{$ids['A']}/chat", [
+        'content' => 'Pertanyaan kedua A',
+        'client_message_id' => 'msg-a-2',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.assistant_message.content', 'Jawaban lanjutan percakapan A.')
+        ->assertJsonPath('data.conversation.message_count', 4);
+
+    // Setiap request hanya membawa konteks percakapan aktif.
+    expect($requests[0]->data()['contents'])->toBe([
+        ['role' => 'user', 'parts' => [['text' => 'Pertanyaan pertama A']]],
+    ])->and($requests[1]->data()['contents'])->toBe([
+        ['role' => 'user', 'parts' => [['text' => 'Pertanyaan pertama B']]],
+    ])->and($requests[2]->data()['contents'])->toBe([
+        ['role' => 'user', 'parts' => [['text' => 'Pertanyaan pertama C']]],
+    ])->and($requests[3]->data()['contents'])->toBe([
+        ['role' => 'user', 'parts' => [['text' => 'Pertanyaan pertama A']]],
+        ['role' => 'model', 'parts' => [['text' => 'Jawaban untuk percakapan A.']]],
+        ['role' => 'user', 'parts' => [['text' => 'Pertanyaan kedua A']]],
+    ]);
+
+    $ownLabels = ['A', 'B', 'C', 'A'];
+    $violations = [];
+    foreach ($requests as $index => $request) {
+        $body = $request->body();
+        foreach (['A', 'B', 'C'] as $label) {
+            if ($label === $ownLabels[$index]) {
+                continue;
+            }
+            foreach (['Pertanyaan pertama '.$label, 'Jawaban untuk percakapan '.$label.'.'] as $foreign) {
+                if (str_contains($body, $foreign)) {
+                    $violations[] = $index.':'.$foreign;
+                }
+            }
+        }
+    }
+    expect($violations)->toBe([]);
+
+    // Reload/detail tetap memuat pesan yang tersimpan untuk percakapan yang dipilih.
+    $detailA = $this->getJson("/api/ai/conversations/{$ids['A']}")
+        ->assertOk()
+        ->json('data.messages');
+    $detailB = $this->getJson("/api/ai/conversations/{$ids['B']}")
+        ->assertOk()
+        ->json('data.messages');
+
+    expect(array_column($detailA, 'content'))->toBe([
+        'Pertanyaan pertama A',
+        'Jawaban untuk percakapan A.',
+        'Pertanyaan kedua A',
+        'Jawaban lanjutan percakapan A.',
+    ])->and(array_column($detailB, 'content'))->toBe([
+        'Pertanyaan pertama B',
+        'Jawaban untuk percakapan B.',
+    ]);
 });
 
 it('menolak tool yang tidak terdaftar tanpa mengubah data pengguna', function () {
@@ -478,7 +603,7 @@ it('uses a fresh deadline per simulated request and one correlation ID per chat 
         ->times(3);
 });
 
-it('system prompt menjelaskan lima financial tools sebagai satu-satunya sumber data', function () {
+it('system prompt menjelaskan enam financial tools sebagai satu-satunya sumber data', function () {
     $prompt = app(AiSystemPrompt::class)->text();
 
     expect($prompt)->toContain('get_financial_summary')
@@ -486,8 +611,11 @@ it('system prompt menjelaskan lima financial tools sebagai satu-satunya sumber d
         ->and($prompt)->toContain('get_wallet_activity')
         ->and($prompt)->toContain('get_largest_expense')
         ->and($prompt)->toContain('get_recent_transactions')
+        ->and($prompt)->toContain('get_spending_trends')
         ->and($prompt)->toContain('sumber data keuangan pribadi')
         ->and($prompt)->toContain('Sertakan periode data')
+        ->and($prompt)->toContain('parsial')
+        ->and($prompt)->toContain('Jangan menghitung ulang')
         ->and($prompt)->toContain('PIN, OTP')
         ->and($prompt)->toContain('Kamu hanya membaca data')
         ->and($prompt)->not->toContain('BELUM memiliki akses ke data transaksi');

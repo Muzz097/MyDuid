@@ -432,6 +432,39 @@ it('executes a function call, sends the function response, and returns the final
         ->and(isset($secondPayload['tools']))->toBeTrue();
 });
 
+it('sends empty function call arguments back to Gemini as a JSON object', function () {
+    $requests = geminiFcFakeSequence([
+        geminiFcFunctionCallResponse([
+            ['name' => 'get_recent_transactions', 'args' => []],
+        ]),
+        geminiFcTextResponse('Ini jawaban akhir.'),
+    ]);
+    $executor = new GeminiFcTestExecutor(results: [
+        'get_recent_transactions' => ['transactions' => [], 'has_data' => false],
+    ]);
+
+    $result = geminiProviderForTest()->replyWithTools(
+        'System',
+        [['role' => 'user', 'content' => 'Tampilkan transaksi terbaru']],
+        geminiFcDefinitions(),
+        $executor,
+        3,
+        5,
+    );
+
+    expect($executor->calls)->toHaveCount(1)
+        ->and($executor->calls[0]['arguments'])->toBe([])
+        ->and($result->content)->toBe('Ini jawaban akhir.');
+
+    // Gemini menolak functionCall.args berupa list; objek kosong harus tetap {}.
+    $secondBody = json_decode($requests[1]->body(), false, 512, JSON_THROW_ON_ERROR);
+    $echoedArgs = $secondBody->contents[1]->parts[0]->functionCall->args;
+
+    expect($echoedArgs)->toBeInstanceOf(stdClass::class)
+        ->and(json_encode($echoedArgs))->toBe('{}')
+        ->and(str_contains($requests[1]->body(), '"args":[]'))->toBeFalse();
+});
+
 it('executes multiple function calls from one response sequentially', function () {
     $requests = geminiFcFakeSequence([
         geminiFcFunctionCallResponse([

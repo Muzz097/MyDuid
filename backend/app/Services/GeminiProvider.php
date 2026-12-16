@@ -237,7 +237,7 @@ class GeminiProvider implements AiToolCallingProvider
 
             // Protokol Gemini: model turn yang memuat functionCall harus
             // diekspor kembali apa adanya sebelum functionResponse dikirim.
-            $contents[] = ['role' => 'model', 'parts' => $parts];
+            $contents[] = ['role' => 'model', 'parts' => $this->echoableModelParts($parts)];
 
             $parsedCalls = [];
             foreach ($functionCalls as $functionCall) {
@@ -735,6 +735,40 @@ class GeminiProvider implements AiToolCallingProvider
         }
 
         return null;
+    }
+
+    /**
+     * Siapkan parts dari model agar valid dikirim kembali ke Gemini.
+     *
+     * Gemini mengembalikan functionCall.args sebagai objek JSON. Setelah
+     * json_decode, objek kosong menjadi array PHP kosong dan json_encode
+     * mengubahnya kembali menjadi list `[]`. Gemini menolak args berupa list
+     * dengan 400 INVALID_ARGUMENT, jadi args harus dipertahankan sebagai
+     * objek ketika diputar ulang. Ini penting untuk tool yang seluruh
+     * parameternya opsional dan dipanggil tanpa argumen.
+     *
+     * @param  list<array<string, mixed>>  $parts
+     * @return list<array<string, mixed>>
+     */
+    private function echoableModelParts(array $parts): array
+    {
+        $echoable = [];
+
+        foreach ($parts as $part) {
+            if (! \is_array($part)) {
+                continue;
+            }
+
+            $functionCall = $part['functionCall'] ?? null;
+            if (\is_array($functionCall) && ($functionCall['args'] ?? null) === []) {
+                $functionCall['args'] = new \stdClass;
+                $part['functionCall'] = $functionCall;
+            }
+
+            $echoable[] = $part;
+        }
+
+        return $echoable;
     }
 
     /**
