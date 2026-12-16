@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\BudgetProgressService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -11,11 +12,8 @@ class BudgetResource extends JsonResource
     {
         $spent = (int) ($this->spent ?? 0);
         $limit = (int) $this->limit_amount;
-        $scaledSpent = $spent * 100;
-        $percent = intdiv($scaledSpent, $limit);
-        $status = $scaledSpent < $limit * 80
-            ? 'healthy'
-            : ($scaledSpent <= $limit * 100 ? 'warning' : 'over');
+        $percent = BudgetProgressService::percent($spent, $limit);
+        $status = BudgetProgressService::status($spent, $limit);
 
         return [
             'id' => $this->id,

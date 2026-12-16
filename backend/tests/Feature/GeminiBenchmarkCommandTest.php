@@ -105,9 +105,9 @@ it('runs all benchmark scenarios sequentially and reports only sanitized metadat
         ->and($requests[6]->data()['generationConfig'])->not->toHaveKey('thinkingConfig')
         ->and($requests[8]->data()['generationConfig']['thinkingConfig']['thinkingLevel'])->toBe('LOW')
         ->and($requests[9]->data()['generationConfig']['thinkingConfig']['thinkingLevel'])->toBe('LOW')
-        ->and($requests[8]->data()['tools'][0]['functionDeclarations'])->toHaveCount(6)
+        ->and($requests[8]->data()['tools'][0]['functionDeclarations'])->toHaveCount(7)
         ->and($requests[9]->data()['contents'][2]['parts'][0]['functionResponse'])->toBeArray()
-        ->and($requests[12]->data()['tools'][0]['functionDeclarations'])->toHaveCount(6)
+        ->and($requests[12]->data()['tools'][0]['functionDeclarations'])->toHaveCount(7)
         ->and($requests[12]->data()['contents'])->toHaveCount(3)
         ->and($requests[13]->data()['contents'][4]['parts'][0]['functionResponse'])->toBeArray();
 });

@@ -209,6 +209,7 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         'get_largest_expense',
         'get_recent_transactions',
         'get_spending_trends',
+        'get_financial_insights',
     ]);
     expect(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
 
@@ -603,7 +604,7 @@ it('uses a fresh deadline per simulated request and one correlation ID per chat 
         ->times(3);
 });
 
-it('system prompt menjelaskan enam financial tools sebagai satu-satunya sumber data', function () {
+it('system prompt menjelaskan tujuh financial tools sebagai satu-satunya sumber data', function () {
     $prompt = app(AiSystemPrompt::class)->text();
 
     expect($prompt)->toContain('get_financial_summary')
@@ -612,6 +613,7 @@ it('system prompt menjelaskan enam financial tools sebagai satu-satunya sumber d
         ->and($prompt)->toContain('get_largest_expense')
         ->and($prompt)->toContain('get_recent_transactions')
         ->and($prompt)->toContain('get_spending_trends')
+        ->and($prompt)->toContain('get_financial_insights')
         ->and($prompt)->toContain('sumber data keuangan pribadi')
         ->and($prompt)->toContain('Sertakan periode data')
         ->and($prompt)->toContain('parsial')

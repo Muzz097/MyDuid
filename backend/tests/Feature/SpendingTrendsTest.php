@@ -358,7 +358,7 @@ it('tidak merusak lima financial tool sebelumnya', function () {
         'period' => 'current_month', 'limit' => 5,
     ]);
 
-    expect($this->registry->names())->toHaveCount(6)
+    expect($this->registry->names())->toHaveCount(7)
         ->and($summary['income'])->toBe(1000000)
         ->and($summary['expense'])->toBe(50000)
         ->and($summary['transaction_count'])->toBe(2)

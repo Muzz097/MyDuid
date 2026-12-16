@@ -24,6 +24,7 @@ class StructuredInsightBuilder
         'get_largest_expense' => 'largest_expense',
         'get_recent_transactions' => 'recent_transactions',
         'get_spending_trends' => 'spending_trends',
+        'get_financial_insights' => 'proactive_insights',
     ];
 
     /**
@@ -66,6 +67,7 @@ class StructuredInsightBuilder
         $breakdown = [];
         $references = [];
         $series = [];
+        $proactiveInsights = [];
 
         foreach ($sources as $source) {
             if ($period === null && $source['period'] !== null) {
@@ -79,6 +81,10 @@ class StructuredInsightBuilder
 
             if (\is_array($source['series'] ?? null)) {
                 $series[] = $source['series'];
+            }
+
+            if (\is_array($source['proactive_insights'] ?? null)) {
+                $proactiveInsights = array_merge($proactiveInsights, $source['proactive_insights']);
             }
         }
 
@@ -104,6 +110,11 @@ class StructuredInsightBuilder
             $insight['series'] = $series;
         }
 
+        // Insight proaktif hanya ditambahkan bila tool insight dipakai.
+        if ($proactiveInsights !== []) {
+            $insight['proactive_insights'] = $proactiveInsights;
+        }
+
         return $insight;
     }
 
@@ -120,6 +131,7 @@ class StructuredInsightBuilder
             'get_largest_expense' => $this->largestExpenseSource($result),
             'get_recent_transactions' => $this->recentTransactionsSource($result),
             'get_spending_trends' => $this->spendingTrendsSource($result),
+            'get_financial_insights' => $this->proactiveInsightsSource($result),
             default => null,
         };
     }
@@ -458,6 +470,82 @@ class StructuredInsightBuilder
                 'month_over_month_change_percent' => $this->percent($result['month_over_month_change_percent'] ?? null),
                 'partial_months' => $partialMonths,
             ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     * @return array<string, mixed>
+     */
+    private function proactiveInsightsSource(array $result): array
+    {
+        $tool = 'get_financial_insights';
+        $rows = \is_array($result['insights'] ?? null) ? $result['insights'] : [];
+        $items = [];
+
+        foreach ($rows as $row) {
+            if (! \is_array($row)) {
+                continue;
+            }
+
+            $id = $row['id'] ?? null;
+            $type = $row['type'] ?? null;
+            $title = $row['title'] ?? null;
+            $description = $row['description'] ?? null;
+
+            if (
+                ! \is_string($id) || $id === ''
+                || ! \is_string($type) || $type === ''
+                || ! \is_string($title) || $title === ''
+                || ! \is_string($description) || $description === ''
+            ) {
+                continue;
+            }
+
+            $period = $this->period($row['period'] ?? null);
+            if ($period !== null && \is_array($row['period'] ?? null)) {
+                if (\is_string($row['period']['timezone'] ?? null)) {
+                    $period['timezone'] = $row['period']['timezone'];
+                }
+
+                $comparison = $row['period']['comparison'] ?? null;
+                if (\is_array($comparison)) {
+                    $period['comparison'] = [
+                        'basis' => \is_string($comparison['basis'] ?? null) ? $comparison['basis'] : null,
+                        'from' => \is_string($comparison['from'] ?? null) ? $comparison['from'] : null,
+                        'to' => \is_string($comparison['to'] ?? null) ? $comparison['to'] : null,
+                    ];
+                }
+            }
+
+            $metrics = \is_array($row['supporting_metrics'] ?? null) ? $row['supporting_metrics'] : [];
+            $evidence = \is_array($row['evidence'] ?? null) ? $row['evidence'] : [];
+
+            $items[] = [
+                'id' => $id,
+                'type' => $type,
+                'title' => $title,
+                'description' => $description,
+                'severity' => \is_string($row['severity'] ?? null) ? $row['severity'] : null,
+                'priority' => $this->count($row['priority'] ?? null),
+                'period' => $period,
+                'calculation_basis' => \is_string($row['calculation_basis'] ?? null) ? $row['calculation_basis'] : null,
+                'source' => \is_array($row['source'] ?? null) ? $row['source'] : null,
+                'supporting_metrics' => array_values(array_filter($metrics, 'is_array')),
+                'evidence' => array_values(array_filter($evidence, 'is_array')),
+            ];
+        }
+
+        return [
+            'tool' => $tool,
+            'insight_type' => 'proactive_insights',
+            'period' => $this->period($result['period'] ?? null),
+            'record_count' => null,
+            'has_data' => (bool) ($result['has_data'] ?? false),
+            'metrics' => [],
+            'breakdown' => [],
+            'references' => [],
+            'proactive_insights' => $items,
         ];
     }
 

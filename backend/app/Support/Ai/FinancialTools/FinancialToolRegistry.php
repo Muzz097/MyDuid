@@ -6,6 +6,7 @@ use App\Exceptions\FinancialToolException;
 use App\Exceptions\UnknownFinancialToolException;
 use App\Models\User;
 use App\Support\Ai\FinancialTools\Tools\GetCategoryBreakdownTool;
+use App\Support\Ai\FinancialTools\Tools\GetFinancialInsightsTool;
 use App\Support\Ai\FinancialTools\Tools\GetFinancialSummaryTool;
 use App\Support\Ai\FinancialTools\Tools\GetLargestExpenseTool;
 use App\Support\Ai\FinancialTools\Tools\GetRecentTransactionsTool;
@@ -31,8 +32,9 @@ class FinancialToolRegistry
         GetLargestExpenseTool $largestExpense,
         GetRecentTransactionsTool $recentTransactions,
         GetSpendingTrendsTool $spendingTrends,
+        GetFinancialInsightsTool $financialInsights,
     ) {
-        foreach ([$summary, $categoryBreakdown, $walletActivity, $largestExpense, $recentTransactions, $spendingTrends] as $tool) {
+        foreach ([$summary, $categoryBreakdown, $walletActivity, $largestExpense, $recentTransactions, $spendingTrends, $financialInsights] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }

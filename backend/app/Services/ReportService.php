@@ -129,6 +129,61 @@ class ReportService
     }
 
     /**
+     * Current category totals compared with the fair previous period, keeping
+     * nominal amount and transaction count as separate metrics.
+     *
+     * Only categories present in the current period are returned, so an
+     * incomplete month is not misread as a category dropping to zero.
+     *
+     * @return list<array{
+     *     category_id: int,
+     *     name: string,
+     *     icon_key: string|null,
+     *     current_amount: int,
+     *     previous_amount: int,
+     *     delta_amount: int,
+     *     change_percent: int|null,
+     *     current_count: int,
+     *     previous_count: int,
+     *     count_delta: int
+     * }>
+     */
+    public function categoryChanges(User $user, Carbon $from, Carbon $to, string $type = 'expense'): array
+    {
+        $current = $this->categoryTotals($user, $from, $to, $type);
+        $comp = ComparisonPeriod::resolve($from, $to);
+        $previous = $this->categoryTotals($user, $comp['from'], $comp['to'], $type)
+            ->keyBy('category_id');
+
+        $rows = [];
+
+        foreach ($current as $row) {
+            $prev = $previous->get($row['category_id']);
+            $currentAmount = (int) $row['amount'];
+            $previousAmount = (int) ($prev['amount'] ?? 0);
+            $currentCount = (int) $row['count'];
+            $previousCount = (int) ($prev['count'] ?? 0);
+
+            $rows[] = [
+                'category_id' => (int) $row['category_id'],
+                'name' => $row['name'],
+                'icon_key' => $row['icon_key'],
+                'current_amount' => $currentAmount,
+                'previous_amount' => $previousAmount,
+                'delta_amount' => $currentAmount - $previousAmount,
+                'change_percent' => $this->percentChange($currentAmount, $previousAmount),
+                'current_count' => $currentCount,
+                'previous_count' => $previousCount,
+                'count_delta' => $currentCount - $previousCount,
+            ];
+        }
+
+        usort($rows, fn ($a, $b) => [abs($b['delta_amount']), $a['category_id']] <=> [abs($a['delta_amount']), $b['category_id']]);
+
+        return $rows;
+    }
+
+    /**
      * Current-period category totals for consumers that do not need comparisons.
      *
      * @return array{by_amount: array<int, array<string, mixed>>, by_count: array<int, array<string, mixed>>}

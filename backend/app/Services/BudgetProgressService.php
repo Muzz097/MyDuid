@@ -9,6 +9,37 @@ use Illuminate\Support\Facades\DB;
 
 class BudgetProgressService
 {
+    public const WARNING_PERCENT = 80;
+
+    /**
+     * Integer usage percentage of a budget limit (floored, matching BudgetResource).
+     */
+    public static function percent(int $spent, int $limit): int
+    {
+        if ($limit <= 0) {
+            return 0;
+        }
+
+        return intdiv($spent * 100, $limit);
+    }
+
+    /**
+     * Budget status with the same thresholds used by the budget API:
+     * healthy below 80%, warning from 80% up to the limit, over above the limit.
+     */
+    public static function status(int $spent, int $limit): string
+    {
+        if ($limit <= 0) {
+            return 'over';
+        }
+
+        if ($spent * 100 < $limit * self::WARNING_PERCENT) {
+            return 'healthy';
+        }
+
+        return $spent <= $limit ? 'warning' : 'over';
+    }
+
     /**
      * @param  Collection<int, Budget>  $budgets
      * @return array<int, int> budget_id => spent

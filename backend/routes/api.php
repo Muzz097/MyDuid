@@ -9,6 +9,7 @@ use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\InsightController;
 use App\Http\Controllers\ReceiptParseController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\TransactionController;
@@ -56,6 +57,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/transfers/{transfer}/restore', [TransferController::class, 'restore']);
     Route::apiResource('transfers', TransferController::class)->only(['index', 'store', 'show', 'destroy']);
     Route::get('/dashboard', DashboardController::class);
+    Route::get('/insights', InsightController::class);
     Route::get('/reports/summary', [ReportController::class, 'summary']);
     Route::get('/reports/cashflow', [ReportController::class, 'cashflow']);
     Route::get('/reports/categories', [ReportController::class, 'categories']);
