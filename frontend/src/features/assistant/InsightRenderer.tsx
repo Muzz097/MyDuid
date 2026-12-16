@@ -13,13 +13,15 @@ import type {
   InsightPeriod,
   InsightSource,
   InsightTransactionReference,
+  SpendingTrendsSeries,
   StructuredInsight,
 } from '@/features/assistant/apiTypes'
+import { SpendingTrendsInsight } from '@/features/assistant/SpendingTrendsInsight'
 import { formatRupiah } from '@/lib/money'
 
 type InsightData = Pick<
   InsightSource,
-  'metrics' | 'breakdown' | 'references' | 'has_data'
+  'metrics' | 'breakdown' | 'references' | 'has_data' | 'period'
 >
 
 type InsightRendererProps = {
@@ -374,12 +376,32 @@ export function RecentTransactionsInsight({ data }: { data: InsightData }) {
   )
 }
 
+function resolveSeriesForSource(
+  source: InsightSource,
+  insightSeries: SpendingTrendsSeries[] | undefined,
+  seriesIndex: number,
+): SpendingTrendsSeries | null {
+  if (source.series) return source.series
+  if (!insightSeries || insightSeries.length === 0) return null
+
+  const matching = insightSeries.filter(
+    (item) => item.source_tool === source.tool,
+  )
+  if (matching.length === 1) return matching[0]
+  if (matching[seriesIndex]) return matching[seriesIndex]
+  return insightSeries[seriesIndex] ?? null
+}
+
 function InsightByType({
   type,
   data,
+  series = null,
+  hidePeriodLabel = false,
 }: {
   type: StructuredInsight['type']
   data: InsightData
+  series?: SpendingTrendsSeries | null
+  hidePeriodLabel?: boolean
 }) {
   switch (type) {
     case 'financial_summary':
@@ -392,6 +414,16 @@ function InsightByType({
       return <LargestExpenseInsight data={data} />
     case 'recent_transactions':
       return <RecentTransactionsInsight data={data} />
+    case 'spending_trends':
+      return (
+        <SpendingTrendsInsight
+          metrics={data.metrics}
+          has_data={data.has_data}
+          series={series}
+          period={data.period ?? null}
+          hidePeriodLabel={hidePeriodLabel}
+        />
+      )
     case 'combined':
       return null
   }
@@ -415,19 +447,34 @@ function hasRenderableInsight(type: StructuredInsight['type'], data: InsightData
       )
     case 'recent_transactions':
       return data.references.length > 0
+    case 'spending_trends':
+      // Empty state tetap ditampilkan agar pengguna tahu data belum cukup.
+      return true
     case 'combined':
       return false
   }
 }
 
 export function CombinedInsight({ insight }: { insight: StructuredInsight }) {
-  const sources = insight.sources.filter((source) => source.has_data)
-  if (!insight.has_data || sources.length === 0) return null
+  const sources = insight.sources.filter(
+    (source) => source.has_data || source.insight_type === 'spending_trends',
+  )
+  if (sources.length === 0) return null
+
+  let trendsSeriesIndex = 0
 
   return (
     <div className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-card shadow-xs">
       {sources.map((source, index) => {
         const period = formatPeriod(source.period)
+        const series =
+          source.insight_type === 'spending_trends'
+            ? resolveSeriesForSource(
+                source,
+                insight.series,
+                trendsSeriesIndex++,
+              )
+            : null
 
         return (
           <div key={`${source.tool}-${index}`} className="space-y-3 p-3 sm:p-4">
@@ -439,6 +486,8 @@ export function CombinedInsight({ insight }: { insight: StructuredInsight }) {
             <InsightByType
               type={source.insight_type as StructuredInsight['type']}
               data={source}
+              series={series}
+              hidePeriodLabel
             />
           </div>
         )
@@ -448,7 +497,10 @@ export function CombinedInsight({ insight }: { insight: StructuredInsight }) {
 }
 
 export function InsightRenderer({ insight }: InsightRendererProps) {
-  if (!insight.has_data) return null
+  const isSpendingTrends = insight.type === 'spending_trends'
+  if (!insight.has_data && !isSpendingTrends && insight.type !== 'combined') {
+    return null
+  }
   if (
     insight.type !== 'combined' &&
     !hasRenderableInsight(insight.type, insight)
@@ -460,12 +512,21 @@ export function InsightRenderer({ insight }: InsightRendererProps) {
   // tertukar menjadi satu label.
   const period =
     insight.type === 'combined' ? null : formatPeriod(insight.period)
+  const singleSeries =
+    insight.type === 'spending_trends'
+      ? (insight.series?.[0] ?? null)
+      : null
   const content =
     insight.type === 'combined' ? (
       <CombinedInsight insight={insight} />
     ) : (
       <div className="rounded-[var(--radius-card)] border border-line bg-card p-3 shadow-xs sm:p-4">
-        <InsightByType type={insight.type} data={insight} />
+        <InsightByType
+          type={insight.type}
+          data={insight}
+          series={singleSeries}
+          hidePeriodLabel={Boolean(period)}
+        />
       </div>
     )
 

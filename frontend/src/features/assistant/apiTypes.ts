@@ -25,6 +25,13 @@ export type MessageResource = {
  * Tersedia pada `assistant_message.metadata.insight` bila ada tool yang
  * berhasil dijalankan dan dirender sebagai kartu insight pada pesan asisten.
  */
+export type InsightPeriod = {
+  key: string | null
+  label: string | null
+  from: string
+  to: string
+}
+
 export type InsightMetric = {
   key: string
   label: string
@@ -33,6 +40,39 @@ export type InsightMetric = {
   unit: 'currency'
   trend_percent: number | null
   source_tool: string
+  /** Bulan terkait (YYYY-MM), dipakai metrik tertinggi/terendah tren. */
+  month?: string | null
+}
+
+export type SpendingTrendsMonthlyPoint = {
+  month: string
+  income: number
+  expense: number
+  is_partial: boolean
+  source_tool: string
+}
+
+export type SpendingTrendsWeekdayPoint = {
+  iso_weekday: number
+  key: string
+  total: number
+  count: number
+  average_per_occurrence: number
+  source_tool: string
+}
+
+/**
+ * Deret waktu dari get_spending_trends. Pada insight utama, `series` adalah
+ * array (satu entri per sumber tren). Setiap InsightSource tren juga membawa
+ * objek series sendiri.
+ */
+export type SpendingTrendsSeries = {
+  source_tool: string
+  period: InsightPeriod | null
+  monthly: SpendingTrendsMonthlyPoint[]
+  weekday_pattern: SpendingTrendsWeekdayPoint[]
+  month_over_month_change_percent: number | null
+  partial_months: string[]
 }
 
 export type InsightBreakdownItem = {
@@ -59,13 +99,6 @@ export type InsightTransactionReference = {
   source_tool: string
 }
 
-export type InsightPeriod = {
-  key: string | null
-  label: string | null
-  from: string
-  to: string
-}
-
 export type InsightSource = {
   tool: string
   insight_type: string
@@ -75,6 +108,8 @@ export type InsightSource = {
   metrics: InsightMetric[]
   breakdown: InsightBreakdownItem[]
   references: InsightTransactionReference[]
+  /** Hanya ada pada sumber spending_trends. */
+  series?: SpendingTrendsSeries
 }
 
 export type StructuredInsight = {
@@ -85,6 +120,7 @@ export type StructuredInsight = {
     | 'wallet_activity'
     | 'largest_expense'
     | 'recent_transactions'
+    | 'spending_trends'
     | 'combined'
   facts_origin: 'backend_financial_tools'
   period: InsightPeriod | null
@@ -96,6 +132,8 @@ export type StructuredInsight = {
   references: InsightTransactionReference[]
   sources: InsightSource[]
   interpretation: string
+  /** Array deret waktu; satu entri per sumber get_spending_trends. */
+  series?: SpendingTrendsSeries[]
 }
 
 export type PaginationMeta = {

@@ -4,6 +4,9 @@ import type {
   InsightPeriod,
   InsightSource,
   InsightTransactionReference,
+  SpendingTrendsMonthlyPoint,
+  SpendingTrendsSeries,
+  SpendingTrendsWeekdayPoint,
   StructuredInsight,
 } from '@/features/assistant/apiTypes'
 
@@ -13,8 +16,13 @@ const INSIGHT_TYPES = new Set<StructuredInsight['type']>([
   'wallet_activity',
   'largest_expense',
   'recent_transactions',
+  'spending_trends',
   'combined',
 ])
+
+const SOURCE_INSIGHT_TYPES = new Set(
+  [...INSIGHT_TYPES].filter((type) => type !== 'combined'),
+)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -79,6 +87,7 @@ function parseMetrics(value: unknown): InsightMetric[] {
         unit: 'currency',
         trend_percent: optionalNumber(item.trend_percent),
         source_tool: sourceTool,
+        month: optionalString(item.month),
       },
     ]
   })
@@ -151,6 +160,114 @@ function parseReferences(value: unknown): InsightTransactionReference[] {
   })
 }
 
+function parseMonthlyPoints(value: unknown): SpendingTrendsMonthlyPoint[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item) => {
+    if (!isRecord(item)) return []
+
+    const month = optionalString(item.month)
+    const income = optionalNumber(item.income)
+    const expense = optionalNumber(item.expense)
+    const sourceTool = optionalString(item.source_tool)
+
+    if (
+      !month ||
+      income === null ||
+      expense === null ||
+      !sourceTool ||
+      !Number.isInteger(income) ||
+      !Number.isInteger(expense)
+    ) {
+      return []
+    }
+
+    return [
+      {
+        month,
+        income,
+        expense,
+        is_partial: item.is_partial === true,
+        source_tool: sourceTool,
+      },
+    ]
+  })
+}
+
+function parseWeekdayPoints(value: unknown): SpendingTrendsWeekdayPoint[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item) => {
+    if (!isRecord(item)) return []
+
+    const isoWeekday = optionalNumber(item.iso_weekday)
+    const key = optionalString(item.key)
+    const total = optionalNumber(item.total)
+    const count = optionalNumber(item.count)
+    const average = optionalNumber(item.average_per_occurrence)
+    const sourceTool = optionalString(item.source_tool)
+
+    if (
+      isoWeekday === null ||
+      !Number.isInteger(isoWeekday) ||
+      isoWeekday < 1 ||
+      isoWeekday > 7 ||
+      !key ||
+      total === null ||
+      !Number.isInteger(total) ||
+      count === null ||
+      !Number.isInteger(count) ||
+      count < 0 ||
+      average === null ||
+      !Number.isInteger(average) ||
+      average < 0 ||
+      !sourceTool
+    ) {
+      return []
+    }
+
+    return [
+      {
+        iso_weekday: isoWeekday,
+        key,
+        total,
+        count,
+        average_per_occurrence: average,
+        source_tool: sourceTool,
+      },
+    ]
+  })
+}
+
+function parseSeries(value: unknown): SpendingTrendsSeries | null {
+  if (!isRecord(value)) return null
+
+  const sourceTool = optionalString(value.source_tool)
+  if (!sourceTool) return null
+
+  return {
+    source_tool: sourceTool,
+    period: parsePeriod(value.period),
+    monthly: parseMonthlyPoints(value.monthly),
+    weekday_pattern: parseWeekdayPoints(value.weekday_pattern),
+    month_over_month_change_percent: optionalNumber(
+      value.month_over_month_change_percent,
+    ),
+    partial_months: stringArray(value.partial_months).filter(
+      (month) => month.length > 0,
+    ),
+  }
+}
+
+function parseSeriesList(value: unknown): SpendingTrendsSeries[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item) => {
+    const series = parseSeries(item)
+    return series ? [series] : []
+  })
+}
+
 function parseSources(value: unknown): InsightSource[] {
   if (!Array.isArray(value)) return []
 
@@ -159,14 +276,16 @@ function parseSources(value: unknown): InsightSource[] {
       !isRecord(item) ||
       typeof item.tool !== 'string' ||
       typeof item.insight_type !== 'string' ||
-      item.insight_type === 'combined' ||
-      !INSIGHT_TYPES.has(item.insight_type as StructuredInsight['type']) ||
+      !SOURCE_INSIGHT_TYPES.has(
+        item.insight_type as Exclude<StructuredInsight['type'], 'combined'>,
+      ) ||
       typeof item.has_data !== 'boolean'
     ) {
       return []
     }
 
     const recordCount = optionalNumber(item.record_count)
+    const series = parseSeries(item.series)
 
     return [
       {
@@ -181,6 +300,7 @@ function parseSources(value: unknown): InsightSource[] {
         metrics: parseMetrics(item.metrics),
         breakdown: parseBreakdown(item.breakdown),
         references: parseReferences(item.references),
+        ...(series ? { series } : {}),
       },
     ]
   })
@@ -200,6 +320,7 @@ export function parseStructuredInsight(
   }
 
   const recordCount = optionalNumber(value.record_count)
+  const series = parseSeriesList(value.series)
 
   return {
     version: 1,
@@ -218,5 +339,6 @@ export function parseStructuredInsight(
     sources: parseSources(value.sources),
     interpretation:
       typeof value.interpretation === 'string' ? value.interpretation : '',
+    ...(series.length > 0 ? { series } : {}),
   }
 }

@@ -1,5 +1,6 @@
 import { AlertCircle, RotateCcw } from 'lucide-react'
 import { AssistantAvatar } from '@/features/assistant/AssistantAvatar'
+import { AssistantMarkdown } from '@/features/assistant/AssistantMarkdown'
 import { InsightRenderer } from '@/features/assistant/InsightRenderer'
 import type { ChatMessage } from '@/features/assistant/types'
 import { cn } from '@/lib/cn'
@@ -82,7 +83,11 @@ export function ChatMessageBubble({
             isFailed && 'ring-1 ring-danger-400/70',
           )}
         >
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          {isUser ? (
+            <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          ) : (
+            <AssistantMarkdown content={message.content} />
+          )}
         </div>
 
         {!isUser && message.insight ? (
