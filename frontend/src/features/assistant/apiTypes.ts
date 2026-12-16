@@ -185,3 +185,139 @@ export type AiChatResponse = {
 export type AiChatErrorData = {
   user_message?: MessageResource
 }
+
+/**
+ * Kontrak Proactive Financial Insights (Task 4F-A / GET /api/insights).
+ * Seluruh nilai moneter berupa integer Rupiah dan periode memakai zona waktu Asia/Jakarta.
+ */
+export type ProactiveInsightType =
+  | 'spending_change'
+  | 'positive_progress'
+  | 'category_change'
+  | 'budget_alert'
+  | 'unusual_spending'
+
+export type ProactiveInsightSeverity = 'warning' | 'attention' | 'positive'
+
+export type ProactiveInsightPeriod = {
+  key: string
+  label: string
+  from: string
+  to: string
+  timezone: string
+  comparison?: {
+    basis: string
+    from: string
+    to: string
+  }
+}
+
+export type ProactiveInsightSource = {
+  service: string
+  record_count: number
+}
+
+export type ProactiveInsightMetric = {
+  key: string
+  label: string
+  value: number
+  unit: 'currency' | 'percent' | 'count'
+  currency?: string
+}
+
+export type ProactivePeriodComparisonEvidence = {
+  kind: 'period_comparison'
+  current: {
+    from: string
+    to: string
+    expense: number
+    transaction_count: number
+  }
+  previous: {
+    from: string
+    to: string
+    expense: number
+    transaction_count: number
+  }
+  delta: number
+  percent: number
+}
+
+export type ProactiveBudgetEvidence = {
+  kind: 'budget'
+  scope: 'category_wallet' | 'category' | 'wallet'
+  category: string | null
+  wallet: string | null
+  month: string
+  limit_amount: number
+  spent: number
+  remaining: number
+  percent: number
+  status: 'over' | 'warning'
+}
+
+export type ProactiveTransactionEvidence = {
+  kind: 'transaction'
+  transaction_date: string
+  amount: number
+  notes: string | null
+  category: string
+  historical_period: {
+    from: string
+    to: string
+  }
+  historical_transaction_count: number
+  historical_median: number
+  ratio_percent: number
+}
+
+export type ProactiveCategoryEvidence = {
+  kind: 'category'
+  category: string
+  icon_key: string | null
+  current: {
+    amount: number
+    transaction_count: number
+  }
+  previous: {
+    amount: number
+    transaction_count: number
+  }
+  delta_amount: number
+  change_percent: number
+  transaction_count_delta: number
+}
+
+export type ProactiveInsightEvidence =
+  | ProactivePeriodComparisonEvidence
+  | ProactiveBudgetEvidence
+  | ProactiveTransactionEvidence
+  | ProactiveCategoryEvidence
+
+export type ProactiveInsightItem = {
+  id: string
+  type: ProactiveInsightType
+  title: string
+  description: string
+  severity: ProactiveInsightSeverity
+  priority: number
+  period: ProactiveInsightPeriod
+  calculation_basis: string
+  source: ProactiveInsightSource
+  supporting_metrics: ProactiveInsightMetric[]
+  evidence: ProactiveInsightEvidence[]
+}
+
+export type ProactiveInsightsResponse = {
+  generated_at: string
+  timezone: string
+  period: ProactiveInsightPeriod
+  comparison: {
+    basis: string
+    from: string
+    to: string
+  }
+  limit: number
+  has_data: boolean
+  insights: ProactiveInsightItem[]
+}

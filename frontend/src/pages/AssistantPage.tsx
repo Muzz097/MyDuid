@@ -11,6 +11,7 @@ import { ChatMessageList } from '@/features/assistant/ChatMessageList'
 import { ConversationSidebar } from '@/features/assistant/ConversationSidebar'
 import { WelcomeScreen } from '@/features/assistant/WelcomeScreen'
 import { useAssistantChat } from '@/features/assistant/useAssistantChat'
+import { useProactiveInsights } from '@/features/assistant/useProactiveInsights'
 import { useAuth, type AuthUser } from '@/lib/auth'
 
 export function AssistantPage() {
@@ -21,6 +22,7 @@ export function AssistantPage() {
 function AssistantChatPage({ user }: { user: AuthUser | null }) {
   const navigate = useNavigate()
   const chat = useAssistantChat(user?.id ?? null)
+  const insightsState = useProactiveInsights(user?.id ?? null)
   const messageScrollContainerRef = useRef<HTMLDivElement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string
@@ -146,6 +148,7 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
           {!chat.activeId ? (
             <WelcomeScreen
               userName={user?.name}
+              insightsState={insightsState}
               disabled={chat.sending}
               onSelectQuestion={(question) =>
                 void chat.sendSuggestedQuestion(question)

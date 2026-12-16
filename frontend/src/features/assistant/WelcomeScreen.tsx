@@ -4,11 +4,14 @@ import {
   IAI_TAGLINE,
   SUGGESTED_QUESTIONS,
 } from '@/features/assistant/constants'
+import { ProactiveInsightsSection } from '@/features/assistant/ProactiveInsightsSection'
 import { SuggestedQuestionCard } from '@/features/assistant/SuggestedQuestionCard'
+import type { ProactiveInsightsState } from '@/features/assistant/useProactiveInsights'
 import { cn } from '@/lib/cn'
 
 type WelcomeScreenProps = {
   userName?: string | null
+  insightsState: ProactiveInsightsState
   onSelectQuestion: (question: string) => void
   disabled?: boolean
   className?: string
@@ -16,6 +19,7 @@ type WelcomeScreenProps = {
 
 export function WelcomeScreen({
   userName,
+  insightsState,
   onSelectQuestion,
   disabled = false,
   className,
@@ -25,13 +29,13 @@ export function WelcomeScreen({
   return (
     <div
       className={cn(
-        'mx-auto flex w-full max-w-xl flex-col items-center px-1 py-6 sm:py-10',
+        'mx-auto flex w-full max-w-2xl flex-col items-center px-1 py-6 sm:py-8',
         className,
       )}
     >
-      <AssistantAvatar size="xl" className="mb-5 shadow-sm" />
+      <AssistantAvatar size="xl" className="mb-4 shadow-sm" />
 
-      <div className="mb-8 max-w-md text-center">
+      <div className="mb-7 max-w-md text-center">
         <p className="text-sm font-medium text-brand-600 dark:text-brand-400">
           {IAI_NAME}
         </p>
@@ -39,15 +43,18 @@ export function WelcomeScreen({
           Halo, {firstName}
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-ink-soft sm:text-[15px]">
-          Saya {IAI_NAME}, {IAI_TAGLINE.toLowerCase()}. Tanyakan konsep
-          keuangan pribadi, tips mengatur anggaran, atau cara mulai menabung —
-          dalam bahasa yang sederhana.
+          Saya {IAI_NAME}, {IAI_TAGLINE.toLowerCase()}. Tanyakan kondisi
+          keuanganmu, tips mengatur anggaran, atau cara mulai menabung — dalam
+          bahasa yang sederhana.
         </p>
-        <p className="mt-2 text-xs leading-relaxed text-ink-soft/90">
-          Saat ini {IAI_NAME} belum mengakses data transaksi, saldo dompet, atau
-          anggaran akunmu. Pilih pertanyaan di bawah untuk langsung memulai
-          percakapan.
-        </p>
+      </div>
+
+      <div className="mb-7 w-full">
+        <ProactiveInsightsSection
+          state={insightsState}
+          onAskAi={onSelectQuestion}
+          askingDisabled={disabled}
+        />
       </div>
 
       <div className="w-full">
