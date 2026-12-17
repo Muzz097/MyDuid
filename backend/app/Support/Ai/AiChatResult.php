@@ -12,6 +12,8 @@ final readonly class AiChatResult
      * @param  array<string, mixed>|null  $insight  Insight terstruktur yang seluruh
      *                                              angka finansialnya berasal dari
      *                                              hasil financial tool backend.
+     * @param  list<array<string, mixed>>|null  $smartActions  Ringkasan draft yang
+     *                                                         benar-benar dibuat backend.
      */
     public function __construct(
         public string $content,
@@ -19,6 +21,7 @@ final readonly class AiChatResult
         public string $model,
         public array $usage = [],
         public ?array $insight = null,
+        public ?array $smartActions = null,
     ) {}
 
     /**
@@ -40,6 +43,28 @@ final readonly class AiChatResult
             model: $this->model,
             usage: $this->usage,
             insight: $insight,
+            smartActions: $this->smartActions,
+        );
+    }
+
+    /**
+     * Salin hasil provider dengan ringkasan draft Smart Action opsional.
+     *
+     * @param  list<array<string, mixed>>|null  $smartActions
+     */
+    public function withSmartActions(?array $smartActions): self
+    {
+        if ($smartActions === null || $smartActions === []) {
+            return $this;
+        }
+
+        return new self(
+            content: $this->content,
+            provider: $this->provider,
+            model: $this->model,
+            usage: $this->usage,
+            insight: $this->insight,
+            smartActions: $smartActions,
         );
     }
 }

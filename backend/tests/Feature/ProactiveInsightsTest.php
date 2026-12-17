@@ -624,7 +624,8 @@ it('mengintegrasikan insight proaktif ke chat i-AI tanpa angka karangan', functi
 
     $declarations = array_column($requests[0]->data()['tools'][0]['functionDeclarations'], 'name');
     expect($declarations)->toContain('get_financial_insights')
-        ->and($declarations)->toHaveCount(8);
+        ->and($declarations)->toContain('create_transaction_draft')
+        ->and($declarations)->toHaveCount(9);
 
     $functionResponses = piFunctionResponses($requests[1]);
     expect($functionResponses)->toHaveCount(1)

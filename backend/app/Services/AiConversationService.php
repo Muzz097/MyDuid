@@ -187,6 +187,12 @@ class AiConversationService
                 $metadata['insight'] = $result->insight;
             }
 
+            // Draft Smart Action hanya disimpan bila backend benar-benar
+            // membuatnya pada giliran ini.
+            if ($result->smartActions !== null && $result->smartActions !== []) {
+                $metadata['smart_actions'] = $result->smartActions;
+            }
+
             /** @var AiMessage $message */
             $message = $locked->messages()->create([
                 'role' => AiMessage::ROLE_ASSISTANT,

@@ -12,6 +12,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InsightController;
 use App\Http\Controllers\ReceiptParseController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\SmartActionDraftController;
 use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\TransferController;
 use App\Http\Controllers\VoiceTransactionParseController;
@@ -32,6 +33,10 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', LogoutController::class);
     Route::get('/user', fn (Request $r) => new UserResource($r->user()));
+    Route::get('/ai/smart-actions/{draft}', [SmartActionDraftController::class, 'show']);
+    Route::patch('/ai/smart-actions/{draft}', [SmartActionDraftController::class, 'update']);
+    Route::post('/ai/smart-actions/{draft}/confirm', [SmartActionDraftController::class, 'confirm']);
+    Route::post('/ai/smart-actions/{draft}/cancel', [SmartActionDraftController::class, 'cancel']);
     Route::post('/ai/conversations/{conversation}/pin', [AiConversationController::class, 'pin']);
     Route::post('/ai/conversations/{conversation}/chat', [AiChatController::class, 'store'])
         ->middleware('throttle:ai-chat');

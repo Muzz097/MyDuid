@@ -200,7 +200,8 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         ->and($conversation->messages()->where('role', AiMessage::ROLE_USER)->count())->toBe(1)
         ->and($conversation->messages()->where('role', AiMessage::ROLE_ASSISTANT)->count())->toBe(1);
 
-    // Request pertama memuat keenam deklarasi tool dari FinancialToolRegistry.
+    // Request pertama memuat deklarasi financial tools dari FinancialToolRegistry
+    // diikuti tool draft Smart Action.
     $firstPayload = $requests[0]->data();
     expect(array_column($firstPayload['tools'][0]['functionDeclarations'], 'name'))->toBe([
         'get_financial_summary',
@@ -211,6 +212,7 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         'get_spending_trends',
         'get_financial_insights',
         'simulate_purchase_impact',
+        'create_transaction_draft',
     ]);
     expect(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
 

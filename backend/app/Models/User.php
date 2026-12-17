@@ -86,4 +86,12 @@ class User extends Authenticatable
     {
         return $this->hasMany(AiConversation::class);
     }
+
+    /**
+     * Draft Smart Action milik pengguna.
+     */
+    public function smartActionDrafts(): HasMany
+    {
+        return $this->hasMany(SmartActionDraft::class);
+    }
 }

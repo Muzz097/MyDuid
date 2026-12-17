@@ -64,6 +64,20 @@ return [
         'max_calls' => (int) env('AI_TOOL_CALLING_MAX_CALLS', 5),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Smart Action Drafts
+    |--------------------------------------------------------------------------
+    |
+    | Pending drafts expire after this many minutes. The service clamps the
+    | configured value so it can never become a hard-coded far-future draft.
+    |
+    */
+
+    'smart_actions' => [
+        'draft_ttl_minutes' => (int) env('AI_SMART_ACTION_DRAFT_TTL_MINUTES', 1440),
+    ],
+
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),

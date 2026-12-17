@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\Transaction;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -17,7 +18,18 @@ class StoreTransactionRequest extends FormRequest
 
     public function rules(): array
     {
-        $uid = $this->user()->id;
+        return self::baseRules($this->user());
+    }
+
+    /**
+     * Aturan validasi transaksi kanonik yang dipakai bersama oleh endpoint
+     * transaksi dan draft Smart Action agar keduanya tidak menyimpang.
+     *
+     * @return array<string, mixed>
+     */
+    public static function baseRules(User $user): array
+    {
+        $uid = $user->id;
         $maxDate = Carbon::now('Asia/Jakarta')->addDay()->toDateString();
 
         return [
@@ -127,6 +139,14 @@ class StoreTransactionRequest extends FormRequest
     }
 
     public function messages(): array
+    {
+        return self::baseMessages();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function baseMessages(): array
     {
         return [
             'wallet_id.required' => 'Dompet wajib dipilih.',

@@ -9,9 +9,10 @@ use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Support\Ai\AiChatResult;
 use App\Support\Ai\AiChatTurn;
+use App\Support\Ai\CompositeToolExecutor;
 use App\Support\Ai\FinancialTools\FinancialToolRegistry;
-use App\Support\Ai\FinancialTools\RegistryToolExecutor;
 use App\Support\Ai\Insights\StructuredInsightBuilder;
+use App\Support\Ai\SmartActions\SmartActionToolRegistry;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -30,6 +31,7 @@ class AiConversationOrchestrator
         private readonly AiConversationService $conversations,
         private readonly AiSystemPrompt $systemPrompt,
         private readonly FinancialToolRegistry $financialTools,
+        private readonly SmartActionToolRegistry $smartActionTools,
         private readonly StructuredInsightBuilder $insights,
         private readonly AiDiagnostics $diagnostics,
     ) {}
@@ -109,21 +111,41 @@ class AiConversationOrchestrator
             throw new AiChatException('Data percakapan tidak lengkap. Silakan coba lagi.', 500);
         }
 
-        $executor = new RegistryToolExecutor($user, $this->financialTools);
+        $executor = new CompositeToolExecutor(
+            $user,
+            $conversation,
+            $this->financialTools,
+            $this->smartActionTools,
+        );
 
         $result = $this->provider->replyWithTools(
             $systemPrompt,
             $messages,
-            $this->financialTools->definitions(),
+            $this->toolDefinitions(),
             $executor,
             $this->toolCallMaxRounds(),
             $this->toolCallMaxCalls(),
         );
 
-        // Insight dibangun hanya dari hasil tool yang benar-benar dieksekusi
-        // backend; teks model disimpan terpisah sebagai interpretation.
-        return $result->withInsight(
-            $this->insights->build($executor->executedTools(), $result->content),
+        // Insight dibangun hanya dari hasil financial tool yang benar-benar
+        // dieksekusi backend; teks model disimpan terpisah sebagai interpretation.
+        // Draft Smart Action dicatat dari hasil yang benar-benar dibuat backend.
+        return $result
+            ->withInsight($this->insights->build($executor->executedTools(), $result->content))
+            ->withSmartActions($executor->createdDrafts());
+    }
+
+    /**
+     * Financial read-only tools dipertahankan apa adanya; tool Smart Action
+     * ditambahkan setelahnya dengan skema sempit.
+     *
+     * @return list<array{name: string, description: string, parameters: array<string, mixed>}>
+     */
+    private function toolDefinitions(): array
+    {
+        return array_merge(
+            $this->financialTools->definitions(),
+            $this->smartActionTools->definitions(),
         );
     }
 
