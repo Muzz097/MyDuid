@@ -4,6 +4,11 @@ import type {
   InsightPeriod,
   InsightSource,
   InsightTransactionReference,
+  PurchaseSimulationAssessment,
+  PurchaseSimulationBudgetItem,
+  PurchaseSimulationPayload,
+  PurchaseSimulationRiskIndicator,
+  PurchaseSimulationWalletImpact,
   SpendingTrendsMonthlyPoint,
   SpendingTrendsSeries,
   SpendingTrendsWeekdayPoint,
@@ -17,7 +22,16 @@ const INSIGHT_TYPES = new Set<StructuredInsight['type']>([
   'largest_expense',
   'recent_transactions',
   'spending_trends',
+  'purchase_simulation',
   'combined',
+])
+
+const SIMULATION_ASSESSMENTS = new Set<PurchaseSimulationAssessment>([
+  'within_budget',
+  'budget_warning',
+  'over_budget',
+  'insufficient_balance',
+  'insufficient_data',
 ])
 
 const SOURCE_INSIGHT_TYPES = new Set(
@@ -40,6 +54,130 @@ function optionalNumber(value: unknown): number | null {
 
 function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function optionalBoolean(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null
+}
+
+function parseSimulationAssessment(
+  value: unknown,
+): PurchaseSimulationAssessment {
+  if (
+    typeof value === 'string' &&
+    SIMULATION_ASSESSMENTS.has(value as PurchaseSimulationAssessment)
+  ) {
+    return value as PurchaseSimulationAssessment
+  }
+
+  return 'insufficient_data'
+}
+
+function parseSimulationWallet(
+  value: unknown,
+): PurchaseSimulationWalletImpact | null {
+  if (!isRecord(value)) return null
+
+  return {
+    name: optionalString(value.name),
+    before: optionalNumber(value.before),
+    after_estimate: optionalNumber(value.after_estimate),
+    covers_purchase: optionalBoolean(value.covers_purchase),
+  }
+}
+
+function parseSimulationBudgets(
+  value: unknown,
+): PurchaseSimulationBudgetItem[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item) => {
+    if (!isRecord(item)) return []
+
+    return [
+      {
+        scope: optionalString(item.scope),
+        category: optionalString(item.category),
+        wallet: optionalString(item.wallet),
+        limit_amount: optionalNumber(item.limit_amount),
+        spent_before: optionalNumber(item.spent_before),
+        remaining_before: optionalNumber(item.remaining_before),
+        percent_before: optionalNumber(item.percent_before),
+        status_before: optionalString(item.status_before),
+        spent_after_estimate: optionalNumber(item.spent_after_estimate),
+        remaining_after_estimate: optionalNumber(item.remaining_after_estimate),
+        percent_after_estimate: optionalNumber(item.percent_after_estimate),
+        status_after_estimate: optionalString(item.status_after_estimate),
+        will_exceed: optionalBoolean(item.will_exceed),
+      },
+    ]
+  })
+}
+
+function parseSimulationRisks(
+  value: unknown,
+): PurchaseSimulationRiskIndicator[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item) => {
+    if (!isRecord(item)) return []
+
+    const key = optionalString(item.key)
+    const level = optionalString(item.level)
+    const message = optionalString(item.message)
+    if (!key || !level || !message) return []
+
+    return [{ key, level, message }]
+  })
+}
+
+function parseSimulation(value: unknown): PurchaseSimulationPayload | null {
+  if (!isRecord(value)) return null
+
+  const input = isRecord(value.input) ? value.input : {}
+  const balanceImpact = isRecord(value.balance_impact)
+    ? value.balance_impact
+    : {}
+  const budgetImpact = isRecord(value.budget_impact) ? value.budget_impact : {}
+  const dataQuality = isRecord(value.data_quality) ? value.data_quality : {}
+
+  return {
+    simulation: true,
+    assessment: parseSimulationAssessment(value.assessment),
+    summary: typeof value.summary === 'string' ? value.summary : '',
+    input: {
+      amount: optionalNumber(input.amount),
+      description: optionalString(input.description),
+      purchase_date: optionalString(input.purchase_date),
+      purchase_month: optionalString(input.purchase_month),
+      category: optionalString(input.category),
+      wallet: optionalString(input.wallet),
+    },
+    balance_impact: {
+      total_before: optionalNumber(balanceImpact.total_before),
+      total_after_estimate: optionalNumber(balanceImpact.total_after_estimate),
+      total_covers_purchase: optionalBoolean(
+        balanceImpact.total_covers_purchase,
+      ),
+      wallet: parseSimulationWallet(balanceImpact.wallet),
+    },
+    budget_impact: {
+      has_data: budgetImpact.has_data === true,
+      reason: optionalString(budgetImpact.reason),
+      will_exceed: optionalBoolean(budgetImpact.will_exceed),
+      budgets: parseSimulationBudgets(budgetImpact.budgets),
+    },
+    risk_indicators: parseSimulationRisks(value.risk_indicators),
+    data_quality: {
+      missing: stringArray(dataQuality.missing).filter((s) => s.length > 0),
+      assumptions: stringArray(dataQuality.assumptions).filter(
+        (s) => s.length > 0,
+      ),
+      limitations: stringArray(dataQuality.limitations).filter(
+        (s) => s.length > 0,
+      ),
+    },
+  }
 }
 
 function parsePeriod(value: unknown): InsightPeriod | null {
@@ -286,6 +424,7 @@ function parseSources(value: unknown): InsightSource[] {
 
     const recordCount = optionalNumber(item.record_count)
     const series = parseSeries(item.series)
+    const simulation = parseSimulation(item.simulation)
 
     return [
       {
@@ -301,6 +440,7 @@ function parseSources(value: unknown): InsightSource[] {
         breakdown: parseBreakdown(item.breakdown),
         references: parseReferences(item.references),
         ...(series ? { series } : {}),
+        ...(simulation ? { simulation } : {}),
       },
     ]
   })
@@ -321,6 +461,7 @@ export function parseStructuredInsight(
 
   const recordCount = optionalNumber(value.record_count)
   const series = parseSeriesList(value.series)
+  const simulation = parseSimulation(value.simulation)
 
   return {
     version: 1,
@@ -340,5 +481,6 @@ export function parseStructuredInsight(
     interpretation:
       typeof value.interpretation === 'string' ? value.interpretation : '',
     ...(series.length > 0 ? { series } : {}),
+    ...(simulation ? { simulation } : {}),
   }
 }

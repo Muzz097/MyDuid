@@ -99,6 +99,74 @@ export type InsightTransactionReference = {
   source_tool: string
 }
 
+export type PurchaseSimulationAssessment =
+  | 'within_budget'
+  | 'budget_warning'
+  | 'over_budget'
+  | 'insufficient_balance'
+  | 'insufficient_data'
+
+export type PurchaseSimulationWalletImpact = {
+  name: string | null
+  before: number | null
+  after_estimate: number | null
+  covers_purchase: boolean | null
+}
+
+export type PurchaseSimulationBudgetItem = {
+  scope: string | null
+  category: string | null
+  wallet: string | null
+  limit_amount: number | null
+  spent_before: number | null
+  remaining_before: number | null
+  percent_before: number | null
+  status_before: string | null
+  spent_after_estimate: number | null
+  remaining_after_estimate: number | null
+  percent_after_estimate: number | null
+  status_after_estimate: string | null
+  will_exceed: boolean | null
+}
+
+export type PurchaseSimulationRiskIndicator = {
+  key: string
+  level: string
+  message: string
+}
+
+export type PurchaseSimulationPayload = {
+  simulation: true
+  assessment: PurchaseSimulationAssessment
+  summary: string
+  input: {
+    amount: number | null
+    description: string | null
+    purchase_date: string | null
+    purchase_month: string | null
+    category: string | null
+    wallet: string | null
+  }
+  balance_impact: {
+    total_before: number | null
+    total_after_estimate: number | null
+    total_covers_purchase: boolean | null
+    wallet: PurchaseSimulationWalletImpact | null
+  }
+  budget_impact: {
+    has_data: boolean
+    reason: string | null
+    will_exceed: boolean | null
+    budgets: PurchaseSimulationBudgetItem[]
+  }
+  risk_indicators: PurchaseSimulationRiskIndicator[]
+  data_quality: {
+    missing: string[]
+    assumptions: string[]
+    limitations: string[]
+  }
+}
+
 export type InsightSource = {
   tool: string
   insight_type: string
@@ -110,6 +178,8 @@ export type InsightSource = {
   references: InsightTransactionReference[]
   /** Hanya ada pada sumber spending_trends. */
   series?: SpendingTrendsSeries
+  /** Hanya ada pada sumber purchase_simulation. */
+  simulation?: PurchaseSimulationPayload
 }
 
 export type StructuredInsight = {
@@ -121,6 +191,7 @@ export type StructuredInsight = {
     | 'largest_expense'
     | 'recent_transactions'
     | 'spending_trends'
+    | 'purchase_simulation'
     | 'combined'
   facts_origin: 'backend_financial_tools'
   period: InsightPeriod | null
@@ -134,6 +205,8 @@ export type StructuredInsight = {
   interpretation: string
   /** Array deret waktu; satu entri per sumber get_spending_trends. */
   series?: SpendingTrendsSeries[]
+  /** Hasil simulasi pembelian terpisah dari transaksi aktual. */
+  simulation?: PurchaseSimulationPayload
 }
 
 export type PaginationMeta = {

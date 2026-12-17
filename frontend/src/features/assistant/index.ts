@@ -14,6 +14,7 @@ export {
   RecentTransactionsInsight,
   WalletActivityInsight,
 } from '@/features/assistant/InsightRenderer'
+export { PurchaseSimulationInsight } from '@/features/assistant/PurchaseSimulationInsight'
 export { SpendingTrendsInsight } from '@/features/assistant/SpendingTrendsInsight'
 export { ConversationSidebar } from '@/features/assistant/ConversationSidebar'
 export {

@@ -16,12 +16,13 @@ import type {
   SpendingTrendsSeries,
   StructuredInsight,
 } from '@/features/assistant/apiTypes'
+import { PurchaseSimulationInsight } from '@/features/assistant/PurchaseSimulationInsight'
 import { SpendingTrendsInsight } from '@/features/assistant/SpendingTrendsInsight'
 import { formatRupiah } from '@/lib/money'
 
 type InsightData = Pick<
   InsightSource,
-  'metrics' | 'breakdown' | 'references' | 'has_data' | 'period'
+  'metrics' | 'breakdown' | 'references' | 'has_data' | 'period' | 'simulation'
 >
 
 type InsightRendererProps = {
@@ -424,6 +425,10 @@ function InsightByType({
           hidePeriodLabel={hidePeriodLabel}
         />
       )
+    case 'purchase_simulation':
+      return data.simulation ? (
+        <PurchaseSimulationInsight simulation={data.simulation} />
+      ) : null
     case 'combined':
       return null
   }
@@ -450,6 +455,8 @@ function hasRenderableInsight(type: StructuredInsight['type'], data: InsightData
     case 'spending_trends':
       // Empty state tetap ditampilkan agar pengguna tahu data belum cukup.
       return true
+    case 'purchase_simulation':
+      return Boolean(data.simulation)
     case 'combined':
       return false
   }
@@ -457,7 +464,10 @@ function hasRenderableInsight(type: StructuredInsight['type'], data: InsightData
 
 export function CombinedInsight({ insight }: { insight: StructuredInsight }) {
   const sources = insight.sources.filter(
-    (source) => source.has_data || source.insight_type === 'spending_trends',
+    (source) =>
+      source.has_data ||
+      source.insight_type === 'spending_trends' ||
+      source.insight_type === 'purchase_simulation',
   )
   if (sources.length === 0) return null
 
@@ -498,7 +508,13 @@ export function CombinedInsight({ insight }: { insight: StructuredInsight }) {
 
 export function InsightRenderer({ insight }: InsightRendererProps) {
   const isSpendingTrends = insight.type === 'spending_trends'
-  if (!insight.has_data && !isSpendingTrends && insight.type !== 'combined') {
+  const isPurchaseSimulation = insight.type === 'purchase_simulation'
+  if (
+    !insight.has_data &&
+    !isSpendingTrends &&
+    !isPurchaseSimulation &&
+    insight.type !== 'combined'
+  ) {
     return null
   }
   if (
