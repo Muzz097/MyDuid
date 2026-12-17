@@ -224,7 +224,7 @@ export function ConversationSidebar({
         ) : null}
 
         {selectionMode ? (
-          <div className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-brand-200 bg-brand-50/60 p-2.5 dark:border-brand-800/60 dark:bg-brand-950/20">
+          <div className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-brand-500/25 bg-brand-500/10 p-2.5 dark:border-brand-400/30 dark:bg-brand-500/15">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-ink tabular-nums">
                 {validSelectedIds.length} dipilih
