@@ -12,6 +12,7 @@ use App\Support\Ai\FinancialTools\Tools\GetLargestExpenseTool;
 use App\Support\Ai\FinancialTools\Tools\GetRecentTransactionsTool;
 use App\Support\Ai\FinancialTools\Tools\GetSpendingTrendsTool;
 use App\Support\Ai\FinancialTools\Tools\GetWalletActivityTool;
+use App\Support\Ai\FinancialTools\Tools\SimulatePurchaseImpactTool;
 
 /**
  * Registry read-only financial tools yang provider-agnostic.
@@ -33,8 +34,9 @@ class FinancialToolRegistry
         GetRecentTransactionsTool $recentTransactions,
         GetSpendingTrendsTool $spendingTrends,
         GetFinancialInsightsTool $financialInsights,
+        SimulatePurchaseImpactTool $purchaseImpact,
     ) {
-        foreach ([$summary, $categoryBreakdown, $walletActivity, $largestExpense, $recentTransactions, $spendingTrends, $financialInsights] as $tool) {
+        foreach ([$summary, $categoryBreakdown, $walletActivity, $largestExpense, $recentTransactions, $spendingTrends, $financialInsights, $purchaseImpact] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }

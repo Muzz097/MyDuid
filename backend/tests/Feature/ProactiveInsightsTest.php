@@ -562,6 +562,7 @@ it('mendaftarkan tool insight proaktif dan mempertahankan semua financial tools 
         'get_recent_transactions',
         'get_spending_trends',
         'get_financial_insights',
+        'simulate_purchase_impact',
     ]);
 
     $definition = collect($registry->definitions())->firstWhere('name', 'get_financial_insights');
@@ -623,7 +624,7 @@ it('mengintegrasikan insight proaktif ke chat i-AI tanpa angka karangan', functi
 
     $declarations = array_column($requests[0]->data()['tools'][0]['functionDeclarations'], 'name');
     expect($declarations)->toContain('get_financial_insights')
-        ->and($declarations)->toHaveCount(7);
+        ->and($declarations)->toHaveCount(8);
 
     $functionResponses = piFunctionResponses($requests[1]);
     expect($functionResponses)->toHaveCount(1)

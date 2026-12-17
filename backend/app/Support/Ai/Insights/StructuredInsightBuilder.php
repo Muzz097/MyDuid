@@ -25,6 +25,7 @@ class StructuredInsightBuilder
         'get_recent_transactions' => 'recent_transactions',
         'get_spending_trends' => 'spending_trends',
         'get_financial_insights' => 'proactive_insights',
+        'simulate_purchase_impact' => 'purchase_simulation',
     ];
 
     /**
@@ -68,6 +69,7 @@ class StructuredInsightBuilder
         $references = [];
         $series = [];
         $proactiveInsights = [];
+        $simulation = null;
 
         foreach ($sources as $source) {
             if ($period === null && $source['period'] !== null) {
@@ -85,6 +87,10 @@ class StructuredInsightBuilder
 
             if (\is_array($source['proactive_insights'] ?? null)) {
                 $proactiveInsights = array_merge($proactiveInsights, $source['proactive_insights']);
+            }
+
+            if (\is_array($source['simulation'] ?? null)) {
+                $simulation = $source['simulation'];
             }
         }
 
@@ -115,6 +121,11 @@ class StructuredInsightBuilder
             $insight['proactive_insights'] = $proactiveInsights;
         }
 
+        // Hasil simulasi pembelian selalu ditandai terpisah dari transaksi aktual.
+        if ($simulation !== null) {
+            $insight['simulation'] = $simulation;
+        }
+
         return $insight;
     }
 
@@ -132,6 +143,7 @@ class StructuredInsightBuilder
             'get_recent_transactions' => $this->recentTransactionsSource($result),
             'get_spending_trends' => $this->spendingTrendsSource($result),
             'get_financial_insights' => $this->proactiveInsightsSource($result),
+            'simulate_purchase_impact' => $this->purchaseSimulationSource($result),
             default => null,
         };
     }
@@ -547,6 +559,237 @@ class StructuredInsightBuilder
             'references' => [],
             'proactive_insights' => $items,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     * @return array<string, mixed>
+     */
+    private function purchaseSimulationSource(array $result): array
+    {
+        $tool = 'simulate_purchase_impact';
+        $input = \is_array($result['input'] ?? null) ? $result['input'] : [];
+        $balance = \is_array($result['balance_impact'] ?? null) ? $result['balance_impact'] : [];
+        $budget = \is_array($result['budget_impact'] ?? null) ? $result['budget_impact'] : [];
+        $metrics = [];
+
+        $amount = $this->amount($input['amount'] ?? null);
+        if ($amount !== null) {
+            $metrics[] = $this->metric('purchase_amount', 'Nominal pembelian', $amount, $tool);
+        }
+
+        $totalBefore = $this->amount($balance['total_before'] ?? null);
+        if ($totalBefore !== null) {
+            $metrics[] = $this->metric('total_balance_before', 'Total saldo sebelum pembelian', $totalBefore, $tool);
+        }
+
+        $totalAfter = $this->amount($balance['total_after_estimate'] ?? null);
+        if ($totalAfter !== null) {
+            $metrics[] = $this->metric('total_balance_after_estimate', 'Estimasi total saldo setelah pembelian', $totalAfter, $tool);
+        }
+
+        $wallet = \is_array($balance['wallet'] ?? null) ? $balance['wallet'] : null;
+        if ($wallet !== null) {
+            $walletBefore = $this->amount($wallet['before'] ?? null);
+            if ($walletBefore !== null) {
+                $metrics[] = $this->metric('wallet_balance_before', 'Saldo dompet sebelum pembelian', $walletBefore, $tool);
+            }
+
+            $walletAfter = $this->amount($wallet['after_estimate'] ?? null);
+            if ($walletAfter !== null) {
+                $metrics[] = $this->metric('wallet_balance_after_estimate', 'Estimasi saldo dompet setelah pembelian', $walletAfter, $tool);
+            }
+        }
+
+        $breakdown = [];
+        $budgetRows = \is_array($budget['budgets'] ?? null) ? $budget['budgets'] : [];
+
+        foreach ($budgetRows as $row) {
+            if (! \is_array($row)) {
+                continue;
+            }
+
+            $limit = $this->amount($row['limit_amount'] ?? null);
+            $spentBefore = $this->amount($row['spent_before'] ?? null);
+            $remainingAfter = $this->amount($row['remaining_after_estimate'] ?? null);
+
+            if ($limit === null || $spentBefore === null || $remainingAfter === null) {
+                continue;
+            }
+
+            $breakdown[] = [
+                'kind' => 'budget',
+                'label' => $this->simulationBudgetLabel($row),
+                'limit_amount' => $limit,
+                'spent_before' => $spentBefore,
+                'remaining_after_estimate' => $remainingAfter,
+                'percent_after_estimate' => $this->count($row['percent_after_estimate'] ?? null),
+                'status_after_estimate' => $this->stringOrNull($row['status_after_estimate'] ?? null),
+                'will_exceed' => $this->boolOrNull($row['will_exceed'] ?? null),
+                'source_tool' => $tool,
+            ];
+        }
+
+        return [
+            'tool' => $tool,
+            'insight_type' => 'purchase_simulation',
+            'period' => $this->period($result['period'] ?? null),
+            'record_count' => null,
+            'has_data' => (bool) ($result['has_data'] ?? false),
+            'metrics' => $metrics,
+            'breakdown' => $breakdown,
+            'references' => [],
+            'simulation' => $this->simulationPayload($result),
+        ];
+    }
+
+    /**
+     * Whitelist the public simulation payload so internal IDs can never leak
+     * into the structured insight contract.
+     *
+     * @param  array<string, mixed>  $result
+     * @return array<string, mixed>
+     */
+    private function simulationPayload(array $result): array
+    {
+        $input = \is_array($result['input'] ?? null) ? $result['input'] : [];
+        $balance = \is_array($result['balance_impact'] ?? null) ? $result['balance_impact'] : [];
+        $wallet = \is_array($balance['wallet'] ?? null) ? $balance['wallet'] : null;
+        $budget = \is_array($result['budget_impact'] ?? null) ? $result['budget_impact'] : [];
+        $dataQuality = \is_array($result['data_quality'] ?? null) ? $result['data_quality'] : [];
+
+        $budgets = [];
+        $budgetRows = \is_array($budget['budgets'] ?? null) ? $budget['budgets'] : [];
+
+        foreach ($budgetRows as $row) {
+            if (! \is_array($row)) {
+                continue;
+            }
+
+            $budgets[] = [
+                'scope' => $this->stringOrNull($row['scope'] ?? null),
+                'category' => $this->stringOrNull($row['category'] ?? null),
+                'wallet' => $this->stringOrNull($row['wallet'] ?? null),
+                'limit_amount' => $this->amount($row['limit_amount'] ?? null),
+                'spent_before' => $this->amount($row['spent_before'] ?? null),
+                'remaining_before' => $this->amount($row['remaining_before'] ?? null),
+                'percent_before' => $this->count($row['percent_before'] ?? null),
+                'status_before' => $this->stringOrNull($row['status_before'] ?? null),
+                'spent_after_estimate' => $this->amount($row['spent_after_estimate'] ?? null),
+                'remaining_after_estimate' => $this->amount($row['remaining_after_estimate'] ?? null),
+                'percent_after_estimate' => $this->count($row['percent_after_estimate'] ?? null),
+                'status_after_estimate' => $this->stringOrNull($row['status_after_estimate'] ?? null),
+                'will_exceed' => $this->boolOrNull($row['will_exceed'] ?? null),
+            ];
+        }
+
+        $riskIndicators = [];
+        $riskRows = \is_array($result['risk_indicators'] ?? null) ? $result['risk_indicators'] : [];
+
+        foreach ($riskRows as $row) {
+            if (! \is_array($row)) {
+                continue;
+            }
+
+            $key = $this->stringOrNull($row['key'] ?? null);
+            $level = $this->stringOrNull($row['level'] ?? null);
+            $message = $this->stringOrNull($row['message'] ?? null);
+
+            if ($key === null || $level === null || $message === null) {
+                continue;
+            }
+
+            $riskIndicators[] = [
+                'key' => $key,
+                'level' => $level,
+                'message' => $message,
+            ];
+        }
+
+        return [
+            'simulation' => true,
+            'assessment' => $this->stringOrNull($result['assessment'] ?? null) ?? 'insufficient_data',
+            'summary' => $this->stringOrNull($result['summary'] ?? null) ?? '',
+            'input' => [
+                'amount' => $this->amount($input['amount'] ?? null),
+                'description' => $this->stringOrNull($input['description'] ?? null),
+                'purchase_date' => $this->stringOrNull($input['purchase_date'] ?? null),
+                'purchase_month' => $this->stringOrNull($input['purchase_month'] ?? null),
+                'category' => $this->stringOrNull($input['category'] ?? null),
+                'wallet' => $this->stringOrNull($input['wallet'] ?? null),
+            ],
+            'balance_impact' => [
+                'total_before' => $this->amount($balance['total_before'] ?? null),
+                'total_after_estimate' => $this->amount($balance['total_after_estimate'] ?? null),
+                'total_covers_purchase' => $this->boolOrNull($balance['total_covers_purchase'] ?? null),
+                'wallet' => $wallet === null ? null : [
+                    'name' => $this->stringOrNull($wallet['name'] ?? null),
+                    'before' => $this->amount($wallet['before'] ?? null),
+                    'after_estimate' => $this->amount($wallet['after_estimate'] ?? null),
+                    'covers_purchase' => $this->boolOrNull($wallet['covers_purchase'] ?? null),
+                ],
+            ],
+            'budget_impact' => [
+                'has_data' => (bool) ($budget['has_data'] ?? false),
+                'reason' => $this->stringOrNull($budget['reason'] ?? null),
+                'will_exceed' => $this->boolOrNull($budget['will_exceed'] ?? null),
+                'budgets' => $budgets,
+            ],
+            'risk_indicators' => $riskIndicators,
+            'data_quality' => [
+                'missing' => $this->stringList($dataQuality['missing'] ?? null),
+                'assumptions' => $this->stringList($dataQuality['assumptions'] ?? null),
+                'limitations' => $this->stringList($dataQuality['limitations'] ?? null),
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function simulationBudgetLabel(array $row): string
+    {
+        $category = $this->stringOrNull($row['category'] ?? null);
+        $wallet = $this->stringOrNull($row['wallet'] ?? null);
+
+        if ($category !== null && $wallet !== null) {
+            return 'Anggaran '.$category.' di '.$wallet;
+        }
+
+        if ($category !== null) {
+            return 'Anggaran '.$category;
+        }
+
+        if ($wallet !== null) {
+            return 'Anggaran dompet '.$wallet;
+        }
+
+        return 'Anggaran';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function stringList(mixed $value): array
+    {
+        if (! \is_array($value)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            $value,
+            fn ($item) => \is_string($item) && $item !== '',
+        ));
+    }
+
+    private function stringOrNull(mixed $value): ?string
+    {
+        return \is_string($value) ? $value : null;
+    }
+
+    private function boolOrNull(mixed $value): ?bool
+    {
+        return \is_bool($value) ? $value : null;
     }
 
     /**

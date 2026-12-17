@@ -104,7 +104,7 @@ function financialToolOtherUserData(User $other): void
     ]);
 }
 
-it('mendefinisikan tujuh tool read-only dengan skema yang menolak properti tambahan', function () {
+it('mendefinisikan delapan tool read-only dengan skema yang menolak properti tambahan', function () {
     $definitions = $this->registry->definitions();
 
     expect($this->registry->names())->toBe([
@@ -115,7 +115,8 @@ it('mendefinisikan tujuh tool read-only dengan skema yang menolak properti tamba
         'get_recent_transactions',
         'get_spending_trends',
         'get_financial_insights',
-    ])->and($definitions)->toHaveCount(7);
+        'simulate_purchase_impact',
+    ])->and($definitions)->toHaveCount(8);
 
     foreach ($definitions as $definition) {
         expect($definition['name'])->toBeString()
