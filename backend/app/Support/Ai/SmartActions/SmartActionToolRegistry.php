@@ -8,7 +8,9 @@ use App\Models\AiConversation;
 use App\Models\User;
 use App\Support\Ai\SmartActions\Tools\CreateBudgetDraftTool;
 use App\Support\Ai\SmartActions\Tools\CreateTransactionDraftTool;
+use App\Support\Ai\SmartActions\Tools\CreateWalletGoalDraftTool;
 use App\Support\Ai\SmartActions\Tools\UpdateBudgetDraftTool;
+use App\Support\Ai\SmartActions\Tools\UpdateWalletGoalDraftTool;
 
 /**
  * Registry tool Smart Action yang terpisah dari financial read-only tools.
@@ -25,8 +27,16 @@ class SmartActionToolRegistry
         CreateTransactionDraftTool $createTransactionDraft,
         CreateBudgetDraftTool $createBudgetDraft,
         UpdateBudgetDraftTool $updateBudgetDraft,
+        CreateWalletGoalDraftTool $createWalletGoalDraft,
+        UpdateWalletGoalDraftTool $updateWalletGoalDraft,
     ) {
-        foreach ([$createTransactionDraft, $createBudgetDraft, $updateBudgetDraft] as $tool) {
+        foreach ([
+            $createTransactionDraft,
+            $createBudgetDraft,
+            $updateBudgetDraft,
+            $createWalletGoalDraft,
+            $updateWalletGoalDraft,
+        ] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }

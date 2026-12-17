@@ -11,8 +11,10 @@ use App\Models\SmartActionDraft;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Models\WalletGoal;
 use App\Support\SmartActions\BudgetDraftPayloadValidator;
 use App\Support\SmartActions\TransactionDraftPayloadValidator;
+use App\Support\SmartActions\WalletGoalDraftPayloadValidator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -53,11 +55,26 @@ class SmartActionDraftService
         'limit_amount',
     ];
 
+    private const CREATE_WALLET_GOAL_PAYLOAD_KEYS = [
+        'wallet_id',
+        'name',
+        'target_amount',
+        'deadline',
+    ];
+
+    private const UPDATE_WALLET_GOAL_PAYLOAD_KEYS = [
+        'name',
+        'target_amount',
+        'deadline',
+    ];
+
     public function __construct(
         private readonly TransactionService $transactions,
         private readonly TransactionDraftPayloadValidator $validator,
         private readonly BudgetService $budgets,
         private readonly BudgetDraftPayloadValidator $budgetValidator,
+        private readonly WalletGoalService $walletGoals,
+        private readonly WalletGoalDraftPayloadValidator $goalValidator,
     ) {}
 
     /**
@@ -233,6 +250,136 @@ class SmartActionDraftService
     }
 
     /**
+     * Buat draft pembuatan goal tabungan pending dari argumen tool AI.
+     *
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    public function createWalletGoalDraft(
+        User $user,
+        AiConversation $conversation,
+        array $input,
+    ): SmartActionDraft {
+        if ((int) $conversation->user_id !== (int) $user->id) {
+            throw new FinancialToolException('Percakapan tidak valid untuk pengguna ini.');
+        }
+
+        $required = ['wallet', 'name', 'target_amount'];
+        $missing = array_values(array_diff($required, array_keys($input)));
+
+        if ($missing !== []) {
+            $errors = [];
+            foreach ($missing as $field) {
+                $errors[$field] = ['Field '.$field.' wajib diisi.'];
+            }
+
+            throw new FinancialToolException('Parameter draft goal tabungan tidak lengkap.', $errors);
+        }
+
+        $wallet = $this->resolveWallet($user, (string) $input['wallet']);
+
+        try {
+            $payload = $this->goalValidator->validateCreate([
+                'wallet_id' => $wallet->id,
+                'name' => $input['name'],
+                'target_amount' => $input['target_amount'],
+                'deadline' => $input['deadline'] ?? null,
+            ], $user);
+        } catch (ValidationException $exception) {
+            throw new FinancialToolException(
+                'Parameter draft goal tabungan tidak valid.',
+                $exception->errors(),
+            );
+        }
+
+        /** @var SmartActionDraft $draft */
+        $draft = $user->smartActionDrafts()->create([
+            'public_id' => SmartActionDraft::generatePublicId(),
+            'conversation_id' => $conversation->id,
+            'action_type' => SmartActionDraft::ACTION_CREATE_WALLET_GOAL,
+            'payload' => $payload,
+            'status' => SmartActionDraft::STATUS_PENDING,
+            'expires_at' => now()->addMinutes($this->ttlMinutes()),
+        ]);
+
+        return $draft->refresh();
+    }
+
+    /**
+     * Buat draft perubahan goal tabungan existing pending dari argumen tool AI.
+     *
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    public function createUpdateWalletGoalDraft(
+        User $user,
+        AiConversation $conversation,
+        array $input,
+    ): SmartActionDraft {
+        if ((int) $conversation->user_id !== (int) $user->id) {
+            throw new FinancialToolException('Percakapan tidak valid untuk pengguna ini.');
+        }
+
+        if (! isset($input['wallet']) || ! is_string($input['wallet']) || trim($input['wallet']) === '') {
+            throw new FinancialToolException('Dompet wajib disebutkan.', [
+                'wallet' => ['Field wallet wajib diisi.'],
+            ]);
+        }
+
+        $wallet = $this->resolveWallet($user, (string) $input['wallet']);
+
+        if ($wallet->group !== 'savings') {
+            throw new FinancialToolException('Dompet bukan kelompok Tabungan.', [
+                'wallet' => ['Goal hanya tersedia untuk dompet kelompok Tabungan.'],
+            ]);
+        }
+
+        /** @var WalletGoal|null $goal */
+        $goal = $wallet->goal()->where('user_id', $user->id)->first();
+
+        if ($goal === null) {
+            throw new FinancialToolException('Goal tidak ditemukan.', [
+                'wallet' => ['Dompet "'.$wallet->name.'" belum memiliki goal tabungan.'],
+            ]);
+        }
+
+        $candidate = [
+            'wallet_goal_id' => $goal->id,
+            'wallet_id' => $wallet->id,
+        ];
+
+        foreach (self::UPDATE_WALLET_GOAL_PAYLOAD_KEYS as $key) {
+            if (array_key_exists($key, $input)) {
+                $candidate[$key] = $input[$key];
+            }
+        }
+
+        try {
+            $payload = $this->goalValidator->validateUpdate($candidate, $user);
+        } catch (ValidationException $exception) {
+            throw new FinancialToolException(
+                'Parameter draft perubahan goal tabungan tidak valid.',
+                $exception->errors(),
+            );
+        }
+
+        /** @var SmartActionDraft $draft */
+        $draft = $user->smartActionDrafts()->create([
+            'public_id' => SmartActionDraft::generatePublicId(),
+            'conversation_id' => $conversation->id,
+            'action_type' => SmartActionDraft::ACTION_UPDATE_WALLET_GOAL,
+            'payload' => $payload,
+            'status' => SmartActionDraft::STATUS_PENDING,
+            'expires_at' => now()->addMinutes($this->ttlMinutes()),
+            'wallet_goal_id' => $goal->id,
+        ]);
+
+        return $draft->refresh();
+    }
+
+    /**
      * Perbarui payload draft yang masih pending. Validasi dilakukan ulang
      * terhadap data pengguna saat ini, bukan terhadap data lama.
      *
@@ -250,6 +397,8 @@ class SmartActionDraftService
             $allowedKeys = match ($locked->action_type) {
                 SmartActionDraft::ACTION_CREATE_BUDGET => self::CREATE_BUDGET_PAYLOAD_KEYS,
                 SmartActionDraft::ACTION_UPDATE_BUDGET => self::UPDATE_BUDGET_PAYLOAD_KEYS,
+                SmartActionDraft::ACTION_CREATE_WALLET_GOAL => self::CREATE_WALLET_GOAL_PAYLOAD_KEYS,
+                SmartActionDraft::ACTION_UPDATE_WALLET_GOAL => self::UPDATE_WALLET_GOAL_PAYLOAD_KEYS,
                 default => self::TRANSACTION_PAYLOAD_KEYS,
             };
 
@@ -262,6 +411,8 @@ class SmartActionDraftService
             $payload = match ($locked->action_type) {
                 SmartActionDraft::ACTION_CREATE_BUDGET => $this->budgetValidator->validateCreate($merged, $locked->user),
                 SmartActionDraft::ACTION_UPDATE_BUDGET => $this->budgetValidator->validateUpdate($merged, $locked->user),
+                SmartActionDraft::ACTION_CREATE_WALLET_GOAL => $this->goalValidator->validateCreate($merged, $locked->user),
+                SmartActionDraft::ACTION_UPDATE_WALLET_GOAL => $this->goalValidator->validateUpdate($merged, $locked->user),
                 default => $this->validator->validate($merged, $locked->user),
             };
 
@@ -281,9 +432,9 @@ class SmartActionDraftService
      * @throws SmartActionDraftException
      * @throws ValidationException
      */
-    public function confirm(SmartActionDraft $draft): Transaction|Budget
+    public function confirm(SmartActionDraft $draft): Transaction|Budget|WalletGoal
     {
-        return $this->runLocked($draft, function (SmartActionDraft $locked): Transaction|Budget {
+        return $this->runLocked($draft, function (SmartActionDraft $locked): Transaction|Budget|WalletGoal {
             $rawPayload = is_array($locked->payload) ? $locked->payload : [];
 
             if ($locked->action_type === SmartActionDraft::ACTION_CREATE_BUDGET) {
@@ -312,6 +463,44 @@ class SmartActionDraftService
                 ])->save();
 
                 return $budget;
+            }
+
+            if ($locked->action_type === SmartActionDraft::ACTION_CREATE_WALLET_GOAL) {
+                if (isset($rawPayload['wallet_id'])) {
+                    $locked->user->wallets()->lockForUpdate()->find($rawPayload['wallet_id']);
+                }
+
+                $payload = $this->goalValidator->validateCreate($rawPayload, $locked->user);
+                /** @var Wallet $wallet */
+                $wallet = $locked->user->wallets()->findOrFail($payload['wallet_id']);
+                $goal = $this->walletGoals->create($locked->user, $wallet, $payload);
+
+                $locked->forceFill([
+                    'status' => SmartActionDraft::STATUS_CONFIRMED,
+                    'confirmed_at' => now(),
+                    'wallet_goal_id' => $goal->id,
+                ])->save();
+
+                return $goal;
+            }
+
+            if ($locked->action_type === SmartActionDraft::ACTION_UPDATE_WALLET_GOAL) {
+                if (isset($rawPayload['wallet_goal_id'])) {
+                    $locked->user->walletGoals()->lockForUpdate()->find($rawPayload['wallet_goal_id']);
+                }
+
+                $payload = $this->goalValidator->validateUpdate($rawPayload, $locked->user);
+                /** @var WalletGoal $targetGoal */
+                $targetGoal = $locked->user->walletGoals()->findOrFail($payload['wallet_goal_id']);
+                $goal = $this->walletGoals->update($targetGoal, $payload);
+
+                $locked->forceFill([
+                    'status' => SmartActionDraft::STATUS_CONFIRMED,
+                    'confirmed_at' => now(),
+                    'wallet_goal_id' => $goal->id,
+                ])->save();
+
+                return $goal;
             }
 
             $payload = $this->validator->validate($rawPayload, $locked->user);
@@ -375,6 +564,8 @@ class SmartActionDraftService
         $message = match ($draft->action_type) {
             SmartActionDraft::ACTION_CREATE_BUDGET => 'Draft anggaran dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
             SmartActionDraft::ACTION_UPDATE_BUDGET => 'Draft perubahan anggaran dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
+            SmartActionDraft::ACTION_CREATE_WALLET_GOAL => 'Draft goal tabungan dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
+            SmartActionDraft::ACTION_UPDATE_WALLET_GOAL => 'Draft perubahan goal tabungan dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
             default => 'Draft transaksi dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
         };
 
@@ -430,6 +621,44 @@ class SmartActionDraftService
                 'current_limit_amount' => $budget?->limit_amount,
                 'limit_amount' => isset($payload['limit_amount']) ? (int) $payload['limit_amount'] : null,
             ];
+        }
+
+        if ($draft->action_type === SmartActionDraft::ACTION_CREATE_WALLET_GOAL) {
+            $wallet = isset($payload['wallet_id'])
+                ? $draft->user->wallets()->find($payload['wallet_id'])
+                : null;
+
+            return [
+                'wallet' => $wallet?->name,
+                'name' => isset($payload['name']) ? (string) $payload['name'] : null,
+                'target_amount' => isset($payload['target_amount']) ? (int) $payload['target_amount'] : null,
+                'deadline' => isset($payload['deadline']) ? (string) $payload['deadline'] : null,
+            ];
+        }
+
+        if ($draft->action_type === SmartActionDraft::ACTION_UPDATE_WALLET_GOAL) {
+            $goal = $draft->user->walletGoals()
+                ->with('wallet:id,name')
+                ->find($payload['wallet_goal_id'] ?? $draft->wallet_goal_id);
+
+            $result = [
+                'wallet' => $goal?->wallet?->name,
+                'current_name' => $goal?->name,
+                'current_target_amount' => $goal?->target_amount,
+                'current_deadline' => $goal?->deadline?->toDateString(),
+            ];
+
+            if (array_key_exists('name', $payload)) {
+                $result['name'] = (string) $payload['name'];
+            }
+            if (array_key_exists('target_amount', $payload)) {
+                $result['target_amount'] = (int) $payload['target_amount'];
+            }
+            if (array_key_exists('deadline', $payload)) {
+                $result['deadline'] = $payload['deadline'] !== null ? (string) $payload['deadline'] : null;
+            }
+
+            return $result;
         }
 
         $category = isset($payload['category_id'])

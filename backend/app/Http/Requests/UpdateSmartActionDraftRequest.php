@@ -32,6 +32,19 @@ class UpdateSmartActionDraftRequest extends FormRequest
             return UpdateBudgetRequest::baseRules();
         }
 
+        if ($actionType === SmartActionDraft::ACTION_CREATE_WALLET_GOAL) {
+            return [
+                'wallet_id' => ['sometimes', 'required', 'integer', 'min:1'],
+                'name' => ['sometimes', 'required', 'string', 'max:100'],
+                'target_amount' => ['sometimes', 'required', 'integer', 'min:1', 'max:9000000000000'],
+                'deadline' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after:today'],
+            ];
+        }
+
+        if ($actionType === SmartActionDraft::ACTION_UPDATE_WALLET_GOAL) {
+            return UpdateWalletGoalRequest::baseRules();
+        }
+
         $maxDate = Carbon::now('Asia/Jakarta')->addDay()->toDateString();
 
         return [
@@ -57,7 +70,7 @@ class UpdateSmartActionDraftRequest extends FormRequest
             'wallet_id.integer' => 'Dompet tidak valid.',
             'notes.string' => 'Catatan harus berupa teks.',
             'notes.max' => 'Catatan maksimal 500 karakter.',
-        ], StoreBudgetRequest::baseMessages());
+        ], StoreBudgetRequest::baseMessages(), StoreWalletGoalRequest::baseMessages());
     }
 
     private function resolveDraftActionType(): ?string

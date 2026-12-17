@@ -19,6 +19,7 @@ use Illuminate\Support\Str;
     'cancelled_at',
     'transaction_id',
     'budget_id',
+    'wallet_goal_id',
 ])]
 class SmartActionDraft extends Model
 {
@@ -27,6 +28,10 @@ class SmartActionDraft extends Model
     public const ACTION_CREATE_BUDGET = 'create_budget';
 
     public const ACTION_UPDATE_BUDGET = 'update_budget';
+
+    public const ACTION_CREATE_WALLET_GOAL = 'create_wallet_goal';
+
+    public const ACTION_UPDATE_WALLET_GOAL = 'update_wallet_goal';
 
     public const STATUS_PENDING = 'pending';
 
@@ -99,6 +104,14 @@ class SmartActionDraft extends Model
     public function budget(): BelongsTo
     {
         return $this->belongsTo(Budget::class);
+    }
+
+    /**
+     * Goal tabungan yang dibuat atau diperbarui setelah draft dikonfirmasi.
+     */
+    public function walletGoal(): BelongsTo
+    {
+        return $this->belongsTo(WalletGoal::class);
     }
 
     public function isPending(): bool

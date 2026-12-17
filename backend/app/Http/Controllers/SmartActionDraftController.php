@@ -7,9 +7,13 @@ use App\Http\Requests\UpdateSmartActionDraftRequest;
 use App\Http\Resources\BudgetResource;
 use App\Http\Resources\SmartActionDraftResource;
 use App\Http\Resources\TransactionResource;
+use App\Http\Resources\WalletGoalResource;
 use App\Models\Budget;
 use App\Models\SmartActionDraft;
+use App\Models\WalletGoal;
+use App\Services\BalanceService;
 use App\Services\BudgetProgressService;
+use App\Services\GoalProgressService;
 use App\Services\SmartActionDraftService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +23,8 @@ class SmartActionDraftController extends Controller
     public function __construct(
         private readonly SmartActionDraftService $drafts,
         private readonly BudgetProgressService $budgetProgress,
+        private readonly BalanceService $balances,
+        private readonly GoalProgressService $goalProgress,
     ) {}
 
     private function find(Request $request, string $publicId): SmartActionDraft
@@ -84,6 +90,18 @@ class SmartActionDraftController extends Controller
                 'data' => [
                     'draft' => (new SmartActionDraftResource($model))->resolve($request),
                     'budget' => (new BudgetResource($result))->resolve($request),
+                ],
+            ]);
+        }
+
+        if ($result instanceof WalletGoal) {
+            $result->load('wallet:id,name,group,opening_balance');
+            $this->goalProgress->attach($result, $this->balances->forWallet($result->wallet));
+
+            return response()->json([
+                'data' => [
+                    'draft' => (new SmartActionDraftResource($model))->resolve($request),
+                    'wallet_goal' => (new WalletGoalResource($result))->resolve($request),
                 ],
             ]);
         }

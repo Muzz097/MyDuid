@@ -576,6 +576,8 @@ it('registry dan system prompt mempertahankan tool 4G-A serta menambahkan tool a
         'create_transaction_draft',
         'create_budget_draft',
         'update_budget_draft',
+        'create_wallet_goal_draft',
+        'update_wallet_goal_draft',
     ])
         ->and($prompt)->toContain('create_transaction_draft')
         ->and($prompt)->toContain('create_budget_draft')

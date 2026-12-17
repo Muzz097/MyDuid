@@ -215,6 +215,8 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         'create_transaction_draft',
         'create_budget_draft',
         'update_budget_draft',
+        'create_wallet_goal_draft',
+        'update_wallet_goal_draft',
     ]);
     expect(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
 

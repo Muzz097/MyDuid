@@ -627,7 +627,9 @@ it('mengintegrasikan insight proaktif ke chat i-AI tanpa angka karangan', functi
         ->and($declarations)->toContain('create_transaction_draft')
         ->and($declarations)->toContain('create_budget_draft')
         ->and($declarations)->toContain('update_budget_draft')
-        ->and($declarations)->toHaveCount(11);
+        ->and($declarations)->toContain('create_wallet_goal_draft')
+        ->and($declarations)->toContain('update_wallet_goal_draft')
+        ->and($declarations)->toHaveCount(13);
 
     $functionResponses = piFunctionResponses($requests[1]);
     expect($functionResponses)->toHaveCount(1)

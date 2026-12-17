@@ -9,6 +9,7 @@ use App\Models\Wallet;
 use App\Models\WalletGoal;
 use App\Services\BalanceService;
 use App\Services\GoalProgressService;
+use App\Services\WalletGoalService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -18,6 +19,7 @@ class WalletGoalController extends Controller
     public function __construct(
         private readonly BalanceService $balances,
         private readonly GoalProgressService $progress,
+        private readonly WalletGoalService $goals,
     ) {}
 
     /**
@@ -68,11 +70,7 @@ class WalletGoalController extends Controller
         $model = $this->findWallet($request, $wallet);
         $this->authorize('update', $model); // memiliki dompet berarti bisa mengelola goal-nya
 
-        /** @var WalletGoal $goal */
-        $attributes = $request->validated();
-        $attributes['wallet_id'] = $model->id;
-        $attributes['starting_amount'] = $this->balances->forWallet($model);
-        $goal = $request->user()->walletGoals()->create($attributes);
+        $goal = $this->goals->create($request->user(), $model, $request->validated());
 
         $goal->load('wallet:id,name,group');
 
@@ -92,8 +90,8 @@ class WalletGoalController extends Controller
         $goal = $model->goal()->firstOrFail();
         $this->authorize('update', $goal);
 
-        $goal->update($request->validated());
-        $goal->refresh()->load('wallet:id,name,group');
+        $goal = $this->goals->update($goal, $request->validated());
+        $goal->load('wallet:id,name,group');
 
         return new WalletGoalResource($this->withProgress($goal, $model));
     }

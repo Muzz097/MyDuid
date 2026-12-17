@@ -13,6 +13,14 @@ class UpdateWalletGoalRequest extends FormRequest
 
     public function rules(): array
     {
+        return self::baseRules();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function baseRules(): array
+    {
         return [
             'name' => ['sometimes', 'required', 'string', 'max:100'],
             'target_amount' => ['sometimes', 'required', 'integer', 'min:1', 'max:9000000000000'],
@@ -21,6 +29,14 @@ class UpdateWalletGoalRequest extends FormRequest
     }
 
     public function messages(): array
+    {
+        return self::baseMessages();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function baseMessages(): array
     {
         return [
             'name.required' => 'Nama goal wajib diisi.',
