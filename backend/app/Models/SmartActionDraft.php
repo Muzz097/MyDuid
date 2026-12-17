@@ -18,10 +18,15 @@ use Illuminate\Support\Str;
     'confirmed_at',
     'cancelled_at',
     'transaction_id',
+    'budget_id',
 ])]
 class SmartActionDraft extends Model
 {
     public const ACTION_CREATE_TRANSACTION = 'create_transaction';
+
+    public const ACTION_CREATE_BUDGET = 'create_budget';
+
+    public const ACTION_UPDATE_BUDGET = 'update_budget';
 
     public const STATUS_PENDING = 'pending';
 
@@ -86,6 +91,14 @@ class SmartActionDraft extends Model
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class);
+    }
+
+    /**
+     * Anggaran yang dibuat atau diperbarui setelah draft dikonfirmasi.
+     */
+    public function budget(): BelongsTo
+    {
+        return $this->belongsTo(Budget::class);
     }
 
     public function isPending(): bool

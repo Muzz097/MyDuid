@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -15,7 +16,18 @@ class StoreBudgetRequest extends FormRequest
 
     public function rules(): array
     {
-        $userId = $this->user()->id;
+        return self::baseRules($this->user());
+    }
+
+    /**
+     * Aturan validasi anggaran kanonik yang dipakai bersama oleh endpoint
+     * anggaran dan draft Smart Action.
+     *
+     * @return array<string, mixed>
+     */
+    public static function baseRules(User $user): array
+    {
+        $userId = $user->id;
 
         return [
             'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('user_id', $userId)->where('is_active', true)],
@@ -28,43 +40,61 @@ class StoreBudgetRequest extends FormRequest
 
     public function after(): array
     {
-        return [function (Validator $validator) {
-            if ($validator->errors()->isNotEmpty()) {
-                return;
-            }
-
-            $categoryId = $this->input('category_id');
-            $walletId = $this->input('wallet_id');
-
-            if ($categoryId === null && $walletId === null) {
-                $validator->errors()->add('category_id', 'Pilih kategori, dompet, atau keduanya.');
-
-                return;
-            }
-
-            if ($categoryId !== null) {
-                $category = $this->user()->categories()->find($categoryId);
-                if ($category && $category->type !== 'expense') {
-                    $validator->errors()->add('category_id', 'Kategori anggaran harus bertipe pengeluaran.');
-
-                    return;
-                }
-            }
-
-            $duplicate = $this->user()->budgets()
-                ->where('year', $this->input('year'))
-                ->where('month', $this->input('month'))
-                ->when($categoryId === null, fn ($query) => $query->whereNull('category_id'), fn ($query) => $query->where('category_id', $categoryId))
-                ->when($walletId === null, fn ($query) => $query->whereNull('wallet_id'), fn ($query) => $query->where('wallet_id', $walletId))
-                ->exists();
-
-            if ($duplicate) {
-                $validator->errors()->add('month', 'Anggaran untuk kombinasi ini sudah ada pada bulan tersebut.');
-            }
+        return [function (Validator $validator): void {
+            self::validateConsistency($validator, $this->user(), $this->all());
         }];
     }
 
+    /**
+     * Validasi konsistensi cakupan, tipe kategori, dan keunikan periode.
+     *
+     * @param  array<string, mixed>  $input
+     */
+    public static function validateConsistency(Validator $validator, User $user, array $input): void
+    {
+        if ($validator->errors()->isNotEmpty()) {
+            return;
+        }
+
+        $categoryId = $input['category_id'] ?? null;
+        $walletId = $input['wallet_id'] ?? null;
+
+        if ($categoryId === null && $walletId === null) {
+            $validator->errors()->add('category_id', 'Pilih kategori, dompet, atau keduanya.');
+
+            return;
+        }
+
+        if ($categoryId !== null) {
+            $category = $user->categories()->find($categoryId);
+            if ($category && $category->type !== 'expense') {
+                $validator->errors()->add('category_id', 'Kategori anggaran harus bertipe pengeluaran.');
+
+                return;
+            }
+        }
+
+        $duplicate = $user->budgets()
+            ->where('year', $input['year'] ?? null)
+            ->where('month', $input['month'] ?? null)
+            ->when($categoryId === null, fn ($query) => $query->whereNull('category_id'), fn ($query) => $query->where('category_id', $categoryId))
+            ->when($walletId === null, fn ($query) => $query->whereNull('wallet_id'), fn ($query) => $query->where('wallet_id', $walletId))
+            ->exists();
+
+        if ($duplicate) {
+            $validator->errors()->add('month', 'Anggaran untuk kombinasi ini sudah ada pada bulan tersebut.');
+        }
+    }
+
     public function messages(): array
+    {
+        return self::baseMessages();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function baseMessages(): array
     {
         return [
             'category_id.exists' => 'Kategori tidak valid atau tidak aktif.',

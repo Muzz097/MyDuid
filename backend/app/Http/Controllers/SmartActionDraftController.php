@@ -4,16 +4,22 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\SmartActionDraftException;
 use App\Http\Requests\UpdateSmartActionDraftRequest;
+use App\Http\Resources\BudgetResource;
 use App\Http\Resources\SmartActionDraftResource;
 use App\Http\Resources\TransactionResource;
+use App\Models\Budget;
 use App\Models\SmartActionDraft;
+use App\Services\BudgetProgressService;
 use App\Services\SmartActionDraftService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class SmartActionDraftController extends Controller
 {
-    public function __construct(private readonly SmartActionDraftService $drafts) {}
+    public function __construct(
+        private readonly SmartActionDraftService $drafts,
+        private readonly BudgetProgressService $budgetProgress,
+    ) {}
 
     private function find(Request $request, string $publicId): SmartActionDraft
     {
@@ -62,13 +68,27 @@ class SmartActionDraftController extends Controller
         $this->authorize('confirm', $model);
 
         try {
-            $transaction = $this->drafts->confirm($model);
+            $result = $this->drafts->confirm($model);
         } catch (SmartActionDraftException $exception) {
             return $this->conflict($request, $model, $exception);
         }
 
         $model->refresh();
-        $transaction->load([
+
+        if ($result instanceof Budget) {
+            $result->load(['category:id,name,icon_key', 'wallet:id,name']);
+            $spent = $this->budgetProgress->forBudgets(collect([$result]));
+            $result->setAttribute('spent', $spent[$result->id] ?? 0);
+
+            return response()->json([
+                'data' => [
+                    'draft' => (new SmartActionDraftResource($model))->resolve($request),
+                    'budget' => (new BudgetResource($result))->resolve($request),
+                ],
+            ]);
+        }
+
+        $result->load([
             'wallet:id,name',
             'category:id,name,icon_key',
             'allocations.category:id,name,icon_key',
@@ -77,7 +97,7 @@ class SmartActionDraftController extends Controller
         return response()->json([
             'data' => [
                 'draft' => (new SmartActionDraftResource($model))->resolve($request),
-                'transaction' => (new TransactionResource($transaction))->resolve($request),
+                'transaction' => (new TransactionResource($result))->resolve($request),
             ],
         ]);
     }

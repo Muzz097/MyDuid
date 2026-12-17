@@ -213,6 +213,8 @@ it('menjalankan financial tool lewat registry dan menyimpan satu jawaban akhir',
         'get_financial_insights',
         'simulate_purchase_impact',
         'create_transaction_draft',
+        'create_budget_draft',
+        'update_budget_draft',
     ]);
     expect(str_contains($requests[0]->body(), 'test-gemini-key'))->toBeFalse();
 

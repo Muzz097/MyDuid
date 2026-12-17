@@ -7,13 +7,17 @@ use App\Http\Requests\UpdateBudgetRequest;
 use App\Http\Resources\BudgetResource;
 use App\Models\Budget;
 use App\Services\BudgetProgressService;
+use App\Services\BudgetService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 
 class BudgetController extends Controller
 {
-    public function __construct(private readonly BudgetProgressService $progressService) {}
+    public function __construct(
+        private readonly BudgetProgressService $progressService,
+        private readonly BudgetService $budgets,
+    ) {}
 
     private function find(Request $request, int|string $id): Budget
     {
@@ -55,7 +59,7 @@ class BudgetController extends Controller
     public function store(StoreBudgetRequest $request)
     {
         $this->authorize('create', Budget::class);
-        $budget = $request->user()->budgets()->create($request->validated());
+        $budget = $this->budgets->create($request->user(), $request->validated());
         $budget->load(['category:id,name,icon_key', 'wallet:id,name']);
         $this->addProgress(collect([$budget]));
 
@@ -76,8 +80,8 @@ class BudgetController extends Controller
     {
         $model = $this->find($request, $budget);
         $this->authorize('update', $model);
-        $model->update($request->validated());
-        $model->refresh()->load(['category:id,name,icon_key', 'wallet:id,name']);
+        $model = $this->budgets->update($model, $request->validated());
+        $model->load(['category:id,name,icon_key', 'wallet:id,name']);
         $this->addProgress(collect([$model]));
 
         return new BudgetResource($model);

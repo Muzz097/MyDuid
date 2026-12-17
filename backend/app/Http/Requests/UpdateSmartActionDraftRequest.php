@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\SmartActionDraft;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -15,6 +16,22 @@ class UpdateSmartActionDraftRequest extends FormRequest
 
     public function rules(): array
     {
+        $actionType = $this->resolveDraftActionType();
+
+        if ($actionType === SmartActionDraft::ACTION_CREATE_BUDGET) {
+            return [
+                'category_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+                'wallet_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+                'year' => ['sometimes', 'required', 'integer', 'min:2000', 'max:2100'],
+                'month' => ['sometimes', 'required', 'integer', 'min:1', 'max:12'],
+                'limit_amount' => ['sometimes', 'required', 'integer', 'min:1', 'max:9000000000000'],
+            ];
+        }
+
+        if ($actionType === SmartActionDraft::ACTION_UPDATE_BUDGET) {
+            return UpdateBudgetRequest::baseRules();
+        }
+
         $maxDate = Carbon::now('Asia/Jakarta')->addDay()->toDateString();
 
         return [
@@ -29,7 +46,7 @@ class UpdateSmartActionDraftRequest extends FormRequest
 
     public function messages(): array
     {
-        return [
+        return array_merge([
             'type.in' => 'Jenis transaksi tidak valid.',
             'amount.integer' => 'Nominal harus bilangan bulat Rupiah.',
             'amount.min' => 'Nominal harus lebih dari 0.',
@@ -40,6 +57,20 @@ class UpdateSmartActionDraftRequest extends FormRequest
             'wallet_id.integer' => 'Dompet tidak valid.',
             'notes.string' => 'Catatan harus berupa teks.',
             'notes.max' => 'Catatan maksimal 500 karakter.',
-        ];
+        ], StoreBudgetRequest::baseMessages());
+    }
+
+    private function resolveDraftActionType(): ?string
+    {
+        $user = $this->user();
+        $publicId = $this->route('draft');
+
+        if ($user === null || ! is_string($publicId)) {
+            return null;
+        }
+
+        return $user->smartActionDrafts()
+            ->where('public_id', $publicId)
+            ->value('action_type');
     }
 }

@@ -6,7 +6,9 @@ use App\Exceptions\FinancialToolException;
 use App\Exceptions\UnknownFinancialToolException;
 use App\Models\AiConversation;
 use App\Models\User;
+use App\Support\Ai\SmartActions\Tools\CreateBudgetDraftTool;
 use App\Support\Ai\SmartActions\Tools\CreateTransactionDraftTool;
+use App\Support\Ai\SmartActions\Tools\UpdateBudgetDraftTool;
 
 /**
  * Registry tool Smart Action yang terpisah dari financial read-only tools.
@@ -19,9 +21,12 @@ class SmartActionToolRegistry
     /** @var array<string, SmartActionTool> */
     private array $tools = [];
 
-    public function __construct(CreateTransactionDraftTool $createTransactionDraft)
-    {
-        foreach ([$createTransactionDraft] as $tool) {
+    public function __construct(
+        CreateTransactionDraftTool $createTransactionDraft,
+        CreateBudgetDraftTool $createBudgetDraft,
+        UpdateBudgetDraftTool $updateBudgetDraft,
+    ) {
+        foreach ([$createTransactionDraft, $createBudgetDraft, $updateBudgetDraft] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }

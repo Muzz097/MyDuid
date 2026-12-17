@@ -224,7 +224,9 @@ it('menyiapkan draft transaksi lewat Gemini tanpa membuat transaksi', function (
     // Request pertama menawarkan tool draft bersama delapan financial tools.
     $declarations = array_column($requests[0]->data()['tools'][0]['functionDeclarations'], 'name');
     expect($declarations)->toContain('create_transaction_draft')
-        ->and($declarations)->toHaveCount(9);
+        ->and($declarations)->toContain('create_budget_draft')
+        ->and($declarations)->toContain('update_budget_draft')
+        ->and($declarations)->toHaveCount(11);
 
     // Hasil tool ke Gemini berupa ringkasan aman tanpa ID internal database.
     $functionResponses = smartActionFcFunctionResponses($requests[1]);
@@ -329,7 +331,11 @@ it('menolak parameter draft tidak valid dan user_id tanpa membuat draft', functi
         $valid,
     ))->toThrow(UnknownFinancialToolException::class);
 
-    expect($registry->names())->toBe(['create_transaction_draft'])
+    expect($registry->names())->toBe([
+        'create_transaction_draft',
+        'create_budget_draft',
+        'update_budget_draft',
+    ])
         ->and(SmartActionDraft::query()->count())->toBe(0)
         ->and(Transaction::query()->count())->toBe(0);
 });

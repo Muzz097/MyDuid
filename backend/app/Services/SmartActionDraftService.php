@@ -5,11 +5,13 @@ namespace App\Services;
 use App\Exceptions\FinancialToolException;
 use App\Exceptions\SmartActionDraftException;
 use App\Models\AiConversation;
+use App\Models\Budget;
 use App\Models\Category;
 use App\Models\SmartActionDraft;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Support\SmartActions\BudgetDraftPayloadValidator;
 use App\Support\SmartActions\TransactionDraftPayloadValidator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -30,7 +32,7 @@ class SmartActionDraftService
 
     private const MAX_TTL_MINUTES = 10080;
 
-    private const PAYLOAD_KEYS = [
+    private const TRANSACTION_PAYLOAD_KEYS = [
         'type',
         'amount',
         'transaction_date',
@@ -39,9 +41,23 @@ class SmartActionDraftService
         'notes',
     ];
 
+    private const CREATE_BUDGET_PAYLOAD_KEYS = [
+        'category_id',
+        'wallet_id',
+        'year',
+        'month',
+        'limit_amount',
+    ];
+
+    private const UPDATE_BUDGET_PAYLOAD_KEYS = [
+        'limit_amount',
+    ];
+
     public function __construct(
         private readonly TransactionService $transactions,
         private readonly TransactionDraftPayloadValidator $validator,
+        private readonly BudgetService $budgets,
+        private readonly BudgetDraftPayloadValidator $budgetValidator,
     ) {}
 
     /**
@@ -108,6 +124,115 @@ class SmartActionDraftService
     }
 
     /**
+     * Buat draft pembuatan anggaran pending dari argumen tool AI.
+     *
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    public function createBudgetDraft(
+        User $user,
+        AiConversation $conversation,
+        array $input,
+    ): SmartActionDraft {
+        if ((int) $conversation->user_id !== (int) $user->id) {
+            throw new FinancialToolException('Percakapan tidak valid untuk pengguna ini.');
+        }
+
+        $required = ['year', 'month', 'limit_amount'];
+        $missing = array_values(array_diff($required, array_keys($input)));
+
+        if ($missing !== []) {
+            $errors = [];
+            foreach ($missing as $field) {
+                $errors[$field] = ['Field '.$field.' wajib diisi.'];
+            }
+
+            throw new FinancialToolException('Parameter draft anggaran tidak lengkap.', $errors);
+        }
+
+        $categoryId = $this->resolveOptionalBudgetCategoryId($user, $input);
+        $walletId = $this->resolveOptionalBudgetWalletId($user, $input);
+
+        try {
+            $payload = $this->budgetValidator->validateCreate([
+                'category_id' => $categoryId,
+                'wallet_id' => $walletId,
+                'year' => $input['year'],
+                'month' => $input['month'],
+                'limit_amount' => $input['limit_amount'],
+            ], $user);
+        } catch (ValidationException $exception) {
+            throw new FinancialToolException(
+                'Parameter draft anggaran tidak valid.',
+                $exception->errors(),
+            );
+        }
+
+        /** @var SmartActionDraft $draft */
+        $draft = $user->smartActionDrafts()->create([
+            'public_id' => SmartActionDraft::generatePublicId(),
+            'conversation_id' => $conversation->id,
+            'action_type' => SmartActionDraft::ACTION_CREATE_BUDGET,
+            'payload' => $payload,
+            'status' => SmartActionDraft::STATUS_PENDING,
+            'expires_at' => now()->addMinutes($this->ttlMinutes()),
+        ]);
+
+        return $draft->refresh();
+    }
+
+    /**
+     * Buat draft perubahan batas anggaran existing pending dari argumen tool AI.
+     *
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    public function createUpdateBudgetDraft(
+        User $user,
+        AiConversation $conversation,
+        array $input,
+    ): SmartActionDraft {
+        if ((int) $conversation->user_id !== (int) $user->id) {
+            throw new FinancialToolException('Percakapan tidak valid untuk pengguna ini.');
+        }
+
+        if (! array_key_exists('limit_amount', $input)) {
+            throw new FinancialToolException('Parameter draft perubahan anggaran tidak lengkap.', [
+                'limit_amount' => ['Field limit_amount wajib diisi.'],
+            ]);
+        }
+
+        $budget = $this->resolveTargetBudget($user, $input);
+
+        try {
+            $payload = $this->budgetValidator->validateUpdate([
+                'budget_id' => $budget->id,
+                'limit_amount' => $input['limit_amount'],
+            ], $user);
+        } catch (ValidationException $exception) {
+            throw new FinancialToolException(
+                'Parameter draft perubahan anggaran tidak valid.',
+                $exception->errors(),
+            );
+        }
+
+        /** @var SmartActionDraft $draft */
+        $draft = $user->smartActionDrafts()->create([
+            'public_id' => SmartActionDraft::generatePublicId(),
+            'conversation_id' => $conversation->id,
+            'action_type' => SmartActionDraft::ACTION_UPDATE_BUDGET,
+            'payload' => $payload,
+            'status' => SmartActionDraft::STATUS_PENDING,
+            'expires_at' => now()->addMinutes($this->ttlMinutes()),
+            'budget_id' => $budget->id,
+        ]);
+
+        return $draft->refresh();
+    }
+
+    /**
      * Perbarui payload draft yang masih pending. Validasi dilakukan ulang
      * terhadap data pengguna saat ini, bukan terhadap data lama.
      *
@@ -122,13 +247,23 @@ class SmartActionDraftService
             $current = is_array($locked->payload) ? $locked->payload : [];
             $merged = $current;
 
-            foreach (self::PAYLOAD_KEYS as $key) {
+            $allowedKeys = match ($locked->action_type) {
+                SmartActionDraft::ACTION_CREATE_BUDGET => self::CREATE_BUDGET_PAYLOAD_KEYS,
+                SmartActionDraft::ACTION_UPDATE_BUDGET => self::UPDATE_BUDGET_PAYLOAD_KEYS,
+                default => self::TRANSACTION_PAYLOAD_KEYS,
+            };
+
+            foreach ($allowedKeys as $key) {
                 if (array_key_exists($key, $changes)) {
                     $merged[$key] = $changes[$key];
                 }
             }
 
-            $payload = $this->validator->validate($merged, $locked->user);
+            $payload = match ($locked->action_type) {
+                SmartActionDraft::ACTION_CREATE_BUDGET => $this->budgetValidator->validateCreate($merged, $locked->user),
+                SmartActionDraft::ACTION_UPDATE_BUDGET => $this->budgetValidator->validateUpdate($merged, $locked->user),
+                default => $this->validator->validate($merged, $locked->user),
+            };
 
             $locked->forceFill(['payload' => $payload])->save();
 
@@ -140,20 +275,46 @@ class SmartActionDraftService
      * Konfirmasi draft secara atomik.
      *
      * Baris draft dikunci agar dua permintaan bersamaan tidak dapat membuat
-     * dua transaksi. Status diperiksa ulang setelah kunci diperoleh, sehingga
+     * dua mutasi. Status diperiksa ulang setelah kunci diperoleh, sehingga
      * permintaan kedua hanya menerima konflik tanpa mutasi finansial.
      *
      * @throws SmartActionDraftException
      * @throws ValidationException
      */
-    public function confirm(SmartActionDraft $draft): Transaction
+    public function confirm(SmartActionDraft $draft): Transaction|Budget
     {
-        return $this->runLocked($draft, function (SmartActionDraft $locked): Transaction {
-            $payload = $this->validator->validate(
-                is_array($locked->payload) ? $locked->payload : [],
-                $locked->user,
-            );
+        return $this->runLocked($draft, function (SmartActionDraft $locked): Transaction|Budget {
+            $rawPayload = is_array($locked->payload) ? $locked->payload : [];
 
+            if ($locked->action_type === SmartActionDraft::ACTION_CREATE_BUDGET) {
+                $payload = $this->budgetValidator->validateCreate($rawPayload, $locked->user);
+                $budget = $this->budgets->create($locked->user, $payload);
+
+                $locked->forceFill([
+                    'status' => SmartActionDraft::STATUS_CONFIRMED,
+                    'confirmed_at' => now(),
+                    'budget_id' => $budget->id,
+                ])->save();
+
+                return $budget;
+            }
+
+            if ($locked->action_type === SmartActionDraft::ACTION_UPDATE_BUDGET) {
+                $payload = $this->budgetValidator->validateUpdate($rawPayload, $locked->user);
+                /** @var Budget $targetBudget */
+                $targetBudget = $locked->user->budgets()->findOrFail($payload['budget_id']);
+                $budget = $this->budgets->update($targetBudget, ['limit_amount' => $payload['limit_amount']]);
+
+                $locked->forceFill([
+                    'status' => SmartActionDraft::STATUS_CONFIRMED,
+                    'confirmed_at' => now(),
+                    'budget_id' => $budget->id,
+                ])->save();
+
+                return $budget;
+            }
+
+            $payload = $this->validator->validate($rawPayload, $locked->user);
             $transaction = $this->transactions->create($locked->user, $payload);
 
             $locked->forceFill([
@@ -211,6 +372,12 @@ class SmartActionDraftService
      */
     public function toToolResult(SmartActionDraft $draft): array
     {
+        $message = match ($draft->action_type) {
+            SmartActionDraft::ACTION_CREATE_BUDGET => 'Draft anggaran dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
+            SmartActionDraft::ACTION_UPDATE_BUDGET => 'Draft perubahan anggaran dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
+            default => 'Draft transaksi dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
+        };
+
         return [
             'draft' => [
                 'id' => $draft->public_id,
@@ -220,16 +387,50 @@ class SmartActionDraftService
                 'payload' => $this->displayPayload($draft),
             ],
             'requires_user_confirmation' => true,
-            'message' => 'Draft transaksi dibuat dan belum mengubah data keuangan. Minta pengguna memeriksa lalu mengonfirmasi melalui aplikasi.',
+            'message' => $message,
         ];
     }
 
     /**
-     * @return array{type: string|null, amount: int|null, transaction_date: string|null, category: string|null, wallet: string|null, notes: string|null}
+     * @return array<string, mixed>
      */
     public function displayPayload(SmartActionDraft $draft): array
     {
         $payload = is_array($draft->payload) ? $draft->payload : [];
+
+        if ($draft->action_type === SmartActionDraft::ACTION_CREATE_BUDGET) {
+            $category = isset($payload['category_id'])
+                ? $draft->user->categories()->find($payload['category_id'])
+                : null;
+
+            $wallet = isset($payload['wallet_id'])
+                ? $draft->user->wallets()->find($payload['wallet_id'])
+                : null;
+
+            return [
+                'category' => $category?->name,
+                'wallet' => $wallet?->name,
+                'year' => isset($payload['year']) ? (int) $payload['year'] : null,
+                'month' => isset($payload['month']) ? (int) $payload['month'] : null,
+                'limit_amount' => isset($payload['limit_amount']) ? (int) $payload['limit_amount'] : null,
+            ];
+        }
+
+        if ($draft->action_type === SmartActionDraft::ACTION_UPDATE_BUDGET) {
+            $budget = $draft->user->budgets()
+                ->with(['category:id,name', 'wallet:id,name'])
+                ->find($payload['budget_id'] ?? $draft->budget_id);
+
+            return [
+                'budget_id' => $budget?->id ?? (isset($payload['budget_id']) ? (int) $payload['budget_id'] : null),
+                'category' => $budget?->category?->name,
+                'wallet' => $budget?->wallet?->name,
+                'year' => $budget?->year,
+                'month' => $budget?->month,
+                'current_limit_amount' => $budget?->limit_amount,
+                'limit_amount' => isset($payload['limit_amount']) ? (int) $payload['limit_amount'] : null,
+            ];
+        }
 
         $category = isset($payload['category_id'])
             ? $draft->user->categories()->find($payload['category_id'])
@@ -392,5 +593,89 @@ class SmartActionDraftService
         $configured = (int) config('ai.smart_actions.draft_ttl_minutes', self::DEFAULT_TTL_MINUTES);
 
         return min(self::MAX_TTL_MINUTES, max(1, $configured));
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    private function resolveOptionalBudgetCategoryId(User $user, array $input): mixed
+    {
+        if (isset($input['category']) && is_string($input['category']) && trim($input['category']) !== '') {
+            return $this->resolveCategory($user, $input['category'], 'expense')->id;
+        }
+
+        return $input['category_id'] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    private function resolveOptionalBudgetWalletId(User $user, array $input): mixed
+    {
+        if (isset($input['wallet']) && is_string($input['wallet']) && trim($input['wallet']) !== '') {
+            return $this->resolveWallet($user, $input['wallet'])->id;
+        }
+
+        return $input['wallet_id'] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     *
+     * @throws FinancialToolException
+     */
+    private function resolveTargetBudget(User $user, array $input): Budget
+    {
+        if (array_key_exists('budget_id', $input) && $input['budget_id'] !== null) {
+            if (! is_int($input['budget_id']) && ! ctype_digit((string) $input['budget_id'])) {
+                throw new FinancialToolException('Anggaran tidak valid.', [
+                    'budget_id' => ['ID anggaran tidak valid.'],
+                ]);
+            }
+
+            $budget = $user->budgets()->find((int) $input['budget_id']);
+
+            if ($budget === null) {
+                throw new FinancialToolException('Anggaran tidak ditemukan.', [
+                    'budget_id' => ['Anggaran tidak ditemukan atau bukan milik pengguna.'],
+                ]);
+            }
+
+            return $budget;
+        }
+
+        if (! array_key_exists('year', $input) || ! array_key_exists('month', $input)) {
+            throw new FinancialToolException('Periode anggaran wajib diisi.', [
+                'month' => ['Sebutkan bulan dan tahun anggaran yang ingin diubah.'],
+            ]);
+        }
+
+        $categoryId = $this->resolveOptionalBudgetCategoryId($user, $input);
+        $walletId = $this->resolveOptionalBudgetWalletId($user, $input);
+
+        if ($categoryId === null && $walletId === null) {
+            throw new FinancialToolException('Cakupan anggaran belum jelas.', [
+                'category' => ['Sebutkan kategori atau dompet anggaran yang ingin diubah.'],
+            ]);
+        }
+
+        $budget = $user->budgets()
+            ->where('year', (int) $input['year'])
+            ->where('month', (int) $input['month'])
+            ->when($categoryId === null, fn ($query) => $query->whereNull('category_id'), fn ($query) => $query->where('category_id', $categoryId))
+            ->when($walletId === null, fn ($query) => $query->whereNull('wallet_id'), fn ($query) => $query->where('wallet_id', $walletId))
+            ->first();
+
+        if ($budget === null) {
+            throw new FinancialToolException('Anggaran tidak ditemukan.', [
+                'budget' => ['Anggaran untuk kombinasi kategori, dompet, dan periode tersebut tidak ditemukan.'],
+            ]);
+        }
+
+        return $budget;
     }
 }
