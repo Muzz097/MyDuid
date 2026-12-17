@@ -49,6 +49,7 @@ function AssistantChatPage({ user }: { user: AuthUser | null }) {
         const conversation = chat.conversations.find((item) => item.id === id)
         if (conversation) setDeleteTarget({ id, title: conversation.title })
       }}
+      onBulkDelete={chat.bulkDeleteConversations}
       onTogglePin={(id, pinned) => void chat.togglePinned(id, pinned)}
       loading={chat.listLoading}
       loadingMore={chat.listLoadingMore}

@@ -41,6 +41,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/ai/conversations/{conversation}/chat', [AiChatController::class, 'store'])
         ->middleware('throttle:ai-chat');
     Route::post('/ai/conversations/{conversation}/messages', [AiConversationMessageController::class, 'store']);
+    Route::post('/ai/conversations/bulk-delete', [AiConversationController::class, 'bulkDestroy']);
     Route::apiResource('ai/conversations', AiConversationController::class)
         ->only(['index', 'store', 'show', 'update', 'destroy'])
         ->parameters(['conversations' => 'conversation']);

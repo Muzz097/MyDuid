@@ -162,6 +162,36 @@ class AiConversationController extends Controller
     }
 
     /**
+     * POST /ai/conversations/bulk-delete
+     * Hapus beberapa percakapan milik pengguna sekaligus.
+     */
+    public function bulkDestroy(Request $request)
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:50'],
+            'ids.*' => ['required', 'integer', 'min:1'],
+        ], [
+            'ids.required' => 'Pilih minimal satu percakapan untuk dihapus.',
+            'ids.array' => 'Daftar percakapan tidak valid.',
+            'ids.min' => 'Pilih minimal satu percakapan untuk dihapus.',
+            'ids.max' => 'Maksimal 50 percakapan dapat dihapus sekaligus.',
+            'ids.*.integer' => 'ID percakapan tidak valid.',
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
+        $deletedCount = $request->user()
+            ->aiConversations()
+            ->whereIn('id', $ids)
+            ->delete();
+
+        return response()->json([
+            'data' => [
+                'deleted_count' => $deletedCount,
+            ],
+        ]);
+    }
+
+    /**
      * POST /ai/conversations/{conversation}/pin
      * Sematkan atau lepaskan sematan percakapan.
      */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '@/lib/api'
 import {
+  bulkDeleteConversations as bulkDeleteConversationsRequest,
   createConversation as createConversationRequest,
   deleteConversation as deleteConversationRequest,
   getConversation,
@@ -568,6 +569,37 @@ export function useAssistantChat(userId: number | null) {
     [],
   )
 
+  const bulkDeleteConversations = useCallback(
+    async (ids: string[]): Promise<boolean> => {
+      if (ids.length === 0) return false
+      setBusyConversationId(ids[0])
+      setActionError(null)
+      try {
+        await bulkDeleteConversationsRequest(ids)
+        const deletedSet = new Set(ids)
+        setConversationsState((current) =>
+          current.filter((conversation) => !deletedSet.has(conversation.id)),
+        )
+        if (activeIdRef.current && deletedSet.has(activeIdRef.current)) {
+          detailRequestRef.current += 1
+          activeIdRef.current = null
+          setActiveIdState(null)
+          setActiveDetail(null)
+          setDetailLoading(false)
+          setMessagePagination({ currentPage: 1, lastPage: 1, hasMore: false })
+          setComposerNotice(null)
+        }
+        return true
+      } catch (error) {
+        setActionError(errorMessage(error))
+        return false
+      } finally {
+        setBusyConversationId(null)
+      }
+    },
+    [],
+  )
+
   const executeChatTurn = useCallback(
     async (
       conversationId: string,
@@ -833,6 +865,7 @@ export function useAssistantChat(userId: number | null) {
     renameConversation,
     togglePinned,
     deleteConversation,
+    bulkDeleteConversations,
     sendSuggestedQuestion,
     sendDraft,
     retryMessage,

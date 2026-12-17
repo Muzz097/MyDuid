@@ -62,6 +62,10 @@ class AiConversationOrchestrator
             }
         }
 
+        $shouldGenerateTitle = $conversation->messages()
+            ->where('role', AiMessage::ROLE_ASSISTANT)
+            ->doesntExist();
+
         $this->diagnostics->setPhase('loading_conversation_context');
         $maxContextMessages = max(1, min((int) config('ai.max_context_messages', 20), 100));
         $messages = $this->conversations->contextMessages($conversation, $maxContextMessages);
@@ -76,6 +80,10 @@ class AiConversationOrchestrator
 
         $this->diagnostics->setPhase('persisting_assistant_message');
         $assistantMessage = $this->appendAssistantMessage($conversation, $userMessage, $result);
+
+        if ($shouldGenerateTitle) {
+            $this->generateContextTitle($conversation, $content, $result->content);
+        }
 
         return new AiChatTurn($userMessage, $assistantMessage, $conversation->refresh());
     }
@@ -188,6 +196,34 @@ class AiConversationOrchestrator
                 $userMessage,
                 $exception,
             );
+        }
+    }
+
+    private function generateContextTitle(
+        AiConversation $conversation,
+        string $userContent,
+        string $assistantContent,
+    ): void {
+        $prompt = 'Buat satu judul percakapan singkat dalam Bahasa Indonesia (3 sampai 6 kata, maksimal 55 karakter) yang merangkum inti topik berikut. Jangan gunakan tanda kutip, titik di akhir, atau kata generik seperti "Percakapan" atau "Tanya Jawab". Balas hanya dengan judulnya saja.';
+
+        try {
+            $titleResult = $this->provider->reply($prompt, [
+                [
+                    'role' => 'user',
+                    'content' => "Pesan pengguna:\n{$userContent}\n\nRingkasan jawaban asisten:\n".mb_substr($assistantContent, 0, 300),
+                ],
+            ]);
+
+            $cleaned = trim(str_replace(['"', "'", "\n", "\r"], '', $titleResult->content));
+            $cleaned = rtrim($cleaned, '.!?');
+
+            if ($cleaned !== '' && mb_strlen($cleaned) <= 120) {
+                $conversation->forceFill([
+                    'title' => mb_substr($cleaned, 0, 60),
+                ])->save();
+            }
+        } catch (Throwable) {
+            // Biarkan judul fallback dari pesan pertama tetap dipakai jika AI gagal.
         }
     }
 }

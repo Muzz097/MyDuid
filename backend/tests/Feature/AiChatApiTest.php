@@ -131,7 +131,7 @@ it('memanggil provider dan menyimpan pesan user serta jawaban assistant', functi
         ->assertJsonPath('data.assistant_message.metadata.provider', 'openai')
         ->assertJsonPath('data.assistant_message.metadata.model', 'gpt-test')
         ->assertJsonPath('data.assistant_message.metadata.usage.total_tokens', 15)
-        ->assertJsonPath('data.conversation.title', 'Halo i-AI, apa yang bisa kamu bantu?')
+        ->assertJsonPath('data.conversation.title', 'Tentu, aku bisa bantu menjelaskan konsep anggaran')
         ->assertJsonPath('data.conversation.message_count', 2)
         ->assertJsonPath('data.conversation.preview', 'Tentu, aku bisa bantu menjelaskan konsep anggaran.');
 
@@ -344,7 +344,7 @@ it('tidak membuat pesan ganda saat request yang sama diulang', function () {
         ->and($second->json('data.assistant_message.id'))->toBe($first->json('data.assistant_message.id'))
         ->and($conversation->messages()->count())->toBe(2);
 
-    Http::assertSentCount(1);
+    Http::assertSentCount(2);
 });
 
 it('memakai kembali pesan pengguna setelah provider gagal saat request diulang', function () {

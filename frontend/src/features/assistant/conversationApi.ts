@@ -100,3 +100,13 @@ export function deleteConversation(id: string) {
     method: 'DELETE',
   })
 }
+
+export function bulkDeleteConversations(ids: string[]) {
+  return api<{ data: { deleted_count: number } }>(
+    `${CONVERSATIONS_PATH}/bulk-delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ ids: ids.map((id) => Number(id)) }),
+    },
+  )
+}
