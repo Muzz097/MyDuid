@@ -2,6 +2,7 @@ import { AlertCircle, RotateCcw } from 'lucide-react'
 import { AssistantAvatar } from '@/features/assistant/AssistantAvatar'
 import { AssistantMarkdown } from '@/features/assistant/AssistantMarkdown'
 import { InsightRenderer } from '@/features/assistant/InsightRenderer'
+import { SmartActionCard } from '@/features/assistant/smart-actions/SmartActionCard'
 import type { ChatMessage } from '@/features/assistant/types'
 import { cn } from '@/lib/cn'
 
@@ -93,6 +94,14 @@ export function ChatMessageBubble({
         {!isUser && message.insight ? (
           <div className="w-full">
             <InsightRenderer insight={message.insight} />
+          </div>
+        ) : null}
+
+        {!isUser && message.smartActions && message.smartActions.length > 0 ? (
+          <div className="mt-1 flex w-full flex-col gap-2.5">
+            {message.smartActions.map((draft) => (
+              <SmartActionCard key={draft.id} initialDraft={draft} />
+            ))}
           </div>
         ) : null}
 

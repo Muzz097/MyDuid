@@ -255,6 +255,120 @@ export type AiChatResponse = {
   }
 }
 
+export type SmartActionType =
+  | 'create_transaction'
+  | 'create_budget'
+  | 'update_budget'
+  | 'create_wallet_goal'
+  | 'update_wallet_goal'
+
+export type SmartActionStatus = 'pending' | 'confirmed' | 'cancelled' | 'expired'
+
+export type SmartActionToolDraft = {
+  id: string
+  action_type: SmartActionType
+  status: SmartActionStatus
+  expires_at: string | null
+  payload: Record<string, unknown>
+}
+
+export type SmartActionCategorySummary = {
+  id: number
+  name: string
+  icon_key: string
+}
+
+export type SmartActionWalletSummary = {
+  id: number
+  name: string
+  group?: string | null
+}
+
+export type SmartActionBudgetSummary = {
+  id: number
+  year: number
+  month: number
+  limit_amount: number
+}
+
+export type SmartActionWalletGoalSummary = {
+  id: number
+  wallet_id: number
+  name: string
+  target_amount: number
+  starting_amount: number
+  deadline: string | null
+}
+
+export type SmartActionDraftResource = {
+  id: string
+  action_type: SmartActionType
+  status: SmartActionStatus
+  payload: Record<string, unknown>
+  category: SmartActionCategorySummary | null
+  wallet: SmartActionWalletSummary | null
+  budget: SmartActionBudgetSummary | null
+  wallet_goal: SmartActionWalletGoalSummary | null
+  expires_at: string | null
+  confirmed_at: string | null
+  cancelled_at: string | null
+  transaction_id: number | null
+  budget_id: number | null
+  wallet_goal_id: number | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export type SmartActionConfirmedTransaction = {
+  id: number
+  type: 'income' | 'expense'
+  amount: number
+  transaction_date: string
+  notes: string | null
+  wallet_id: number
+  category_id: number
+  wallet?: { id: number; name: string } | null
+  category?: { id: number; name: string; icon_key: string } | null
+}
+
+export type SmartActionConfirmedBudget = {
+  id: number
+  category_id: number | null
+  wallet_id: number | null
+  year: number
+  month: number
+  limit_amount: number
+  spent: number
+  remaining: number
+  percent: number
+  status: 'healthy' | 'warning' | 'over'
+  category?: { id: number; name: string; icon_key: string } | null
+  wallet?: { id: number; name: string } | null
+}
+
+export type SmartActionConfirmedWalletGoal = {
+  id: number
+  wallet_id: number
+  name: string
+  target_amount: number
+  starting_amount: number
+  deadline: string | null
+  balance: number
+  percent: number
+  remaining: number
+  achieved: boolean
+  wallet?: { id: number; name: string; group: string } | null
+}
+
+export type SmartActionConfirmResponse = {
+  data: {
+    draft: SmartActionDraftResource
+    transaction?: SmartActionConfirmedTransaction
+    budget?: SmartActionConfirmedBudget
+    wallet_goal?: SmartActionConfirmedWalletGoal
+  }
+}
+
 export type AiChatErrorData = {
   user_message?: MessageResource
 }

@@ -17,6 +17,7 @@ import type {
 } from '@/features/assistant/apiTypes'
 import { groupConversations } from '@/features/assistant/groupConversations'
 import { parseStructuredInsight } from '@/features/assistant/insight'
+import { parseSmartActions } from '@/features/assistant/smartActionApi'
 import type { ChatMessage, Conversation } from '@/features/assistant/types'
 
 type MessagePagination = {
@@ -54,6 +55,10 @@ function mapMessage(resource: MessageResource): ChatMessage {
     resource.metadata && resource.metadata.insight !== undefined
       ? parseStructuredInsight(resource.metadata.insight)
       : null
+  const smartActions =
+    resource.metadata && resource.metadata.smart_actions !== undefined
+      ? parseSmartActions(resource.metadata.smart_actions)
+      : []
 
   return {
     id: String(resource.id),
@@ -64,6 +69,7 @@ function mapMessage(resource: MessageResource): ChatMessage {
     status: 'sent',
     persisted: true,
     ...(insight ? { insight } : {}),
+    ...(smartActions.length > 0 ? { smartActions } : {}),
   }
 }
 

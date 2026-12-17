@@ -1,4 +1,7 @@
-import type { StructuredInsight } from '@/features/assistant/apiTypes'
+import type {
+  SmartActionToolDraft,
+  StructuredInsight,
+} from '@/features/assistant/apiTypes'
 
 export type ChatRole = 'user' | 'assistant' | 'system' | 'tool'
 
@@ -14,6 +17,7 @@ export type ChatMessage = {
   errorMessage?: string
   persisted?: boolean
   insight?: StructuredInsight
+  smartActions?: SmartActionToolDraft[]
 }
 
 export type Conversation = {
