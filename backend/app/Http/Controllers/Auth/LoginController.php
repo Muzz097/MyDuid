@@ -12,7 +12,10 @@ class LoginController extends Controller
 {
     public function __invoke(LoginRequest $request)
     {
-        if (! Auth::guard('web')->attempt($request->only('email', 'password'))) {
+        if (! Auth::guard('web')->attempt(
+            $request->only('email', 'password'),
+            $request->boolean('remember'),
+        )) {
             throw ValidationException::withMessages([
                 'email' => ['Email atau kata sandi salah.'],
             ]);

@@ -624,3 +624,76 @@
 .iai-avatar-wave {
   animation: iai-wave-pulse 2.4s var(--ease-soft) infinite;
 }
+
+/* Auth Dual-Slider & Interactive 3D Card */
+@keyframes auth-field-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.auth-field-stagger {
+  animation: auth-field-enter 320ms var(--ease-soft) both;
+  animation-delay: calc(var(--stagger-index, 0) * 45ms);
+}
+
+.auth-panel-glide {
+  transition:
+    transform 520ms var(--ease-soft),
+    opacity 320ms var(--ease-soft);
+}
+
+.auth-card-3d {
+  transform-style: preserve-3d;
+  transform: perspective(1200px)
+    rotateX(var(--auth-tilt-x, 0deg))
+    rotateY(var(--auth-tilt-y, 0deg))
+    scale3d(var(--auth-scale, 1), var(--auth-scale, 1), 1);
+  transition:
+    transform 420ms var(--ease-soft),
+    box-shadow 420ms var(--ease-soft);
+  will-change: transform;
+}
+
+.auth-card-3d[data-tilting='true'] {
+  transition:
+    transform 90ms linear,
+    box-shadow 180ms ease-out;
+}
+
+.auth-spotlight {
+  background: radial-gradient(
+    540px circle at var(--auth-spotlight-x, 50%) var(--auth-spotlight-y, 50%),
+    rgb(255 255 255 / 0.14),
+    transparent 62%
+  );
+  opacity: var(--auth-spotlight-opacity, 0);
+  transition: opacity 240ms var(--ease-soft);
+}
+
+.auth-press-dent {
+  background: radial-gradient(
+    240px circle at var(--auth-press-x, 50%) var(--auth-press-y, 50%),
+    color-mix(in srgb, var(--brand-500) 7%, transparent),
+    transparent 70%
+  );
+  opacity: var(--auth-press-opacity, 0);
+  transition: opacity 200ms var(--ease-soft);
+}
+
+@media (max-width: 1023px), (prefers-reduced-motion: reduce) {
+  .auth-card-3d {
+    transform: none !important;
+    will-change: auto;
+  }
+
+  .auth-spotlight,
+  .auth-press-dent {
+    display: none !important;
+  }
+}

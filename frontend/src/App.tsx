@@ -7,10 +7,9 @@ import { SplashScreen } from '@/components/layout/SplashScreen'
 import { hasSeenSplash } from '@/lib/splash'
 import { useAuth } from '@/lib/auth'
 import { AssistantPage } from '@/pages/AssistantPage'
+import { AuthPage } from '@/pages/AuthPage'
 import { DashboardPage } from '@/pages/DashboardPage'
-import { LoginPage } from '@/pages/LoginPage'
 import { MorePage } from '@/pages/MorePage'
-import { RegisterPage } from '@/pages/RegisterPage'
 import { TransactionsPage } from '@/pages/TransactionsPage'
 import { BudgetsPage } from '@/pages/BudgetsPage'
 import { CalendarPage } from '@/pages/CalendarPage'
@@ -34,8 +33,10 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route element={<GuestRoute />}>
-            <Route path="/masuk" element={<LoginPage />} />
-            <Route path="/daftar" element={<RegisterPage />} />
+            <Route element={<AuthPage />}>
+              <Route path="/masuk" element={null} />
+              <Route path="/daftar" element={null} />
+            </Route>
           </Route>
 
           <Route element={<ProtectedRoute />}>
