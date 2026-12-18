@@ -154,6 +154,9 @@ it('google oauth callback membuat user baru beserta kategori bawaan dan login', 
         ->and($user->categories()->count())->toBe(6);
 
     $this->assertAuthenticatedAs($user, 'web');
+    $this->getJson('/api/user')
+        ->assertOk()
+        ->assertJsonPath('data.email', 'siti.google@example.com');
 });
 
 it('google oauth callback login ke user yang sudah ada tanpa membuat duplikat', function () {

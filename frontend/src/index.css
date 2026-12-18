@@ -638,14 +638,16 @@
 }
 
 .auth-field-stagger {
-  animation: auth-field-enter 320ms var(--ease-soft) both;
-  animation-delay: calc(var(--stagger-index, 0) * 45ms);
+  animation: auth-field-enter 340ms var(--ease-soft) both;
+  animation-delay: calc(90ms + var(--stagger-index, 0) * 45ms);
 }
 
 .auth-panel-glide {
   transition:
-    transform 520ms var(--ease-soft),
+    translate 580ms var(--ease-soft),
+    transform 580ms var(--ease-soft),
     opacity 320ms var(--ease-soft);
+  will-change: translate, transform;
 }
 
 .auth-card-3d {
@@ -668,12 +670,12 @@
 
 .auth-spotlight {
   background: radial-gradient(
-    540px circle at var(--auth-spotlight-x, 50%) var(--auth-spotlight-y, 50%),
-    rgb(255 255 255 / 0.14),
-    transparent 62%
+    180px circle at var(--auth-spotlight-x, 50%) var(--auth-spotlight-y, 50%),
+    rgb(255 255 255 / 0.03),
+    transparent 70%
   );
   opacity: var(--auth-spotlight-opacity, 0);
-  transition: opacity 240ms var(--ease-soft);
+  transition: opacity 280ms var(--ease-soft);
 }
 
 .auth-press-dent {
