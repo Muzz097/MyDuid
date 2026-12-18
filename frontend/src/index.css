@@ -422,72 +422,65 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* MyDuid Signature 3D Wallet Loader Animations */
-@keyframes myduid-wallet-float {
-  0%, 100% {
-    transform: translateY(0) rotateX(12deg) rotateY(-8deg);
+/* MyDuid Signature Wordmark Stroke Loader Animations */
+@keyframes myduid-stroke-draw {
+  0% {
+    stroke-dasharray: 1 359;
+    stroke-dashoffset: 360;
+    opacity: 0.2;
   }
-  50% {
-    transform: translateY(-5px) rotateX(6deg) rotateY(10deg);
-  }
-}
-
-@keyframes myduid-coin-bob {
-  0%, 100% {
-    transform: translateY(2px) scale(0.92);
-    opacity: 0.85;
-  }
-  50% {
-    transform: translateY(-9px) scale(1.08);
+  32%, 62% {
+    stroke-dasharray: 360 0;
+    stroke-dashoffset: 0;
     opacity: 1;
   }
-}
-
-@keyframes myduid-clasp-shine {
-  0%, 100% {
-    transform: scale(1);
-    filter: brightness(1);
-  }
-  50% {
-    transform: scale(1.12);
-    filter: brightness(1.3);
+  92%, 100% {
+    stroke-dasharray: 1 359;
+    stroke-dashoffset: -360;
+    opacity: 0.2;
   }
 }
 
-@keyframes myduid-shadow-pulse {
-  0%, 100% {
-    transform: scaleX(1);
-    opacity: 0.15;
+@keyframes myduid-coin-bounce-spin {
+  0% {
+    transform: translateY(-10px) rotateY(0deg) scale(0.82);
+    opacity: 0;
   }
-  50% {
-    transform: scaleX(0.82);
-    opacity: 0.08;
+  18% {
+    transform: translateY(0) rotateY(180deg) scale(1.06);
+    opacity: 1;
+  }
+  28% {
+    transform: translateY(-5px) rotateY(270deg) scale(0.95);
+    opacity: 1;
+  }
+  38% {
+    transform: translateY(0) rotateY(360deg) scale(1.02);
+    opacity: 1;
+  }
+  48% {
+    transform: translateY(-2px) rotateY(360deg) scale(1);
+    opacity: 1;
+  }
+  56%, 80% {
+    transform: translateY(0) rotateY(360deg) scale(1);
+    opacity: 1;
+  }
+  94%, 100% {
+    transform: translateY(-7px) rotateY(540deg) scale(0.82);
+    opacity: 0;
   }
 }
 
-.myduid-loader-3d {
-  transform-style: preserve-3d;
-  perspective: 400px;
-  animation: myduid-wallet-float 3s ease-in-out infinite;
+.myduid-stroke-letter {
+  animation: myduid-stroke-draw 2.6s var(--ease-soft) infinite;
+  animation-delay: calc(var(--letter-index, 0) * 90ms);
 }
 
-.myduid-wallet-coin {
-  transform-origin: 24px 15px;
-  animation: myduid-coin-bob 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.myduid-wallet-clasp {
-  transform-origin: 40px 26px;
-  animation: myduid-clasp-shine 2s ease-in-out infinite;
-}
-
-.myduid-wallet-shadow {
-  transform-origin: 24px 43px;
-  animation: myduid-shadow-pulse 3s ease-in-out infinite;
-}
-
-.myduid-loader-inline {
-  animation: myduid-wallet-float 2.5s ease-in-out infinite;
+.myduid-coin-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: myduid-coin-bounce-spin 2.6s var(--ease-soft) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -497,6 +490,19 @@
     transition-duration: 0.01ms !important;
     transform: none !important;
     filter: none !important;
+  }
+
+  .myduid-stroke-letter {
+    animation: none !important;
+    stroke-dasharray: none !important;
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+
+  .myduid-coin-dot {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
   }
 }
 

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useEffect, useId, useState, type CSSProperties } from 'react'
 import { cn } from '@/lib/cn'
 
 export type MyDuidLoaderVariant = 'inline' | 'section' | 'full'
@@ -15,138 +15,193 @@ export type MyDuidLoaderProps = {
   className?: string
   /** Accessible label for screen readers */
   label?: string
+  /** Optional delay in ms before displaying the loader (useful to prevent navigation flicker) */
+  delayMs?: number
 }
 
 const sizeConfig: Record<
   MyDuidLoaderSize,
-  { box: number; flapW: number; flapH: number; coinR: number; textClass: string }
+  { width: number; height: number; textClass: string }
 > = {
-  xs: { box: 18, flapW: 8, flapH: 5, coinR: 2.5, textClass: 'text-xs' },
-  sm: { box: 24, flapW: 10, flapH: 7, coinR: 3.5, textClass: 'text-xs' },
-  md: { box: 36, flapW: 15, flapH: 10, coinR: 5, textClass: 'text-sm' },
-  lg: { box: 48, flapW: 20, flapH: 14, coinR: 6.5, textClass: 'text-sm' },
-  xl: { box: 64, flapW: 26, flapH: 18, coinR: 8.5, textClass: 'text-base' },
+  xs: { width: 58, height: 18, textClass: 'text-xs' },
+  sm: { width: 78, height: 24, textClass: 'text-xs' },
+  md: { width: 142, height: 44, textClass: 'text-sm' },
+  lg: { width: 194, height: 60, textClass: 'text-sm' },
+  xl: { width: 246, height: 76, textClass: 'text-base' },
 }
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  return reduced
+}
+
+const letterPaths: Array<{ id: string; d: string; index: number }> = [
+  {
+    id: 'm',
+    index: 0,
+    d: 'M 14 50 L 14 18 C 14 14 18 14 20 17 L 33 35 L 46 17 C 48 14 52 14 52 18 L 52 50',
+  },
+  {
+    id: 'y',
+    index: 1,
+    d: 'M 64 26 L 64 39 C 64 46 69 50 76 50 C 82 50 88 46 88 39 L 88 26 L 88 52 C 88 58 82 62 74 61',
+  },
+  {
+    id: 'D',
+    index: 2,
+    d: 'M 102 50 L 102 14 L 115 14 C 127 14 134 21 134 32 C 134 43 127 50 115 50 Z',
+  },
+  {
+    id: 'u',
+    index: 3,
+    d: 'M 144 26 L 144 39 C 144 46 149 50 156 50 C 163 50 168 46 168 39 L 168 26 L 168 50',
+  },
+  {
+    id: 'i-stem',
+    index: 4,
+    d: 'M 180 26 L 180 50',
+  },
+  {
+    id: 'd',
+    index: 5,
+    d: 'M 216 38 C 216 30 211 26 204 26 C 197 26 192 31 192 38 C 192 45 197 50 204 50 C 211 50 216 46 216 38 L 216 14 L 216 50',
+  },
+]
 
 export function MyDuidLoader({
   variant = 'section',
   size = variant === 'inline' ? 'sm' : variant === 'full' ? 'xl' : 'md',
   message,
   className,
-  label = 'Memuat...',
+  label = 'Memuat MyDuid...',
+  delayMs = 0,
 }: MyDuidLoaderProps) {
-  const labelId = useId()
-  const cfg = sizeConfig[size]
+  const rawId = useId()
+  const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
+  const labelId = `${uid}-label`
+  const strokeGradId = `${uid}-stroke-grad`
+  const coinGradId = `${uid}-coin-grad`
 
-  // Wallet SVG graphic with 3D/folding coin interaction:
-  // Using pure SVG geometry styled with theme variables var(--color-brand-500), var(--color-brand-600), var(--color-income-500)
-  const walletVisual = (
+  const prefersReducedMotion = usePrefersReducedMotion()
+  const [delayedVisible, setDelayedVisible] = useState(false)
+
+  useEffect(() => {
+    if (delayMs <= 0) return
+    const timer = window.setTimeout(() => {
+      setDelayedVisible(true)
+    }, delayMs)
+    return () => {
+      window.clearTimeout(timer)
+      setDelayedVisible(false)
+    }
+  }, [delayMs])
+
+  if (delayMs > 0 && !delayedVisible) {
+    return null
+  }
+
+  const cfg = sizeConfig[size]
+  const isInline = variant === 'inline'
+  const strokeWidth = isInline ? 6.5 : 5.5
+  const letterStroke = isInline ? 'currentColor' : `url(#${strokeGradId})`
+  const coinFill = isInline ? 'currentColor' : `url(#${coinGradId})`
+
+  const wordmarkVisual = (
     <div
-      className="relative flex items-center justify-center shrink-0"
-      style={{ width: cfg.box, height: cfg.box }}
+      className="relative flex items-center justify-center shrink-0 max-w-full"
+      style={{ width: cfg.width, height: cfg.height }}
       aria-hidden="true"
     >
-      {/* Ambient soft glow / pulse behind wallet for larger sizes */}
-      {(size === 'lg' || size === 'xl') && (
+      {(size === 'lg' || size === 'xl') && !isInline && (
         <div
-          className="absolute -inset-1 rounded-full bg-brand-500/15 blur-md animate-pulse pointer-events-none"
-          style={{ animationDuration: '2.5s' }}
+          className="pointer-events-none absolute inset-x-4 inset-y-2 rounded-full bg-brand-500/12 blur-xl motion-reduce:hidden"
         />
       )}
 
-      {/* SVG 3D-folding Wallet & Floating Coin */}
       <svg
-        viewBox="0 0 48 48"
+        viewBox="0 0 230 68"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className={cn(
-          'w-full h-full myduid-loader-svg drop-shadow-xs',
-          variant === 'inline' ? 'myduid-loader-inline' : 'myduid-loader-3d',
-        )}
+        className="w-full h-full overflow-visible"
       >
-        {/* Shadow under wallet */}
-        <ellipse
-          cx="24"
-          cy="43"
-          rx="17"
-          ry="3.5"
-          className="fill-ink/10 dark:fill-black/30 myduid-wallet-shadow"
-        />
-
-        {/* Back Wallet Layer */}
-        <rect
-          x="7"
-          y="15"
-          width="34"
-          height="24"
-          rx="5"
-          className="fill-brand-600 dark:fill-brand-700"
-        />
-
-        {/* Glowing Coin emerging from inside wallet */}
-        <g className="myduid-wallet-coin">
-          {/* Outer coin circle */}
-          <circle
-            cx="24"
-            cy="15"
-            r="8"
-            className="fill-income-500 stroke-income-100/40"
-            strokeWidth="1.5"
-          />
-          {/* Inner ring */}
-          <circle
-            cx="24"
-            cy="15"
-            r="5.5"
-            stroke="rgba(255,255,255,0.7)"
-            strokeWidth="1"
-            fill="none"
-            strokeDasharray="2 1.5"
-          />
-          {/* Center currency glyph "D" / dot */}
-          <text
-            x="24"
-            y="17.5"
-            fontSize="6.5"
-            fontWeight="bold"
-            textAnchor="middle"
-            fill="#ffffff"
-            fontFamily="sans-serif"
+        <defs>
+          <linearGradient
+            id={strokeGradId}
+            gradientUnits="userSpaceOnUse"
+            x1="0"
+            y1="0"
+            x2="230"
+            y2="68"
           >
-            D
-          </text>
-        </g>
+            <stop offset="0%" stopColor="var(--brand-400)" />
+            <stop offset="50%" stopColor="var(--brand-500)" />
+            <stop offset="100%" stopColor="var(--accent)" />
+            {!prefersReducedMotion && (
+              <animateTransform
+                attributeName="gradientTransform"
+                type="rotate"
+                from="0 115 34"
+                to="360 115 34"
+                dur="6s"
+                repeatCount="indefinite"
+              />
+            )}
+          </linearGradient>
 
-        {/* Front Wallet Pocket */}
-        <path
-          d="M7 21C7 18.2386 9.23858 16 12 16H36C38.7614 16 41 18.2386 41 21V34C41 36.7614 38.7614 39 36 39H12C9.23858 39 7 36.7614 7 34V21Z"
-          className="fill-brand-500"
-        />
+          <linearGradient
+            id={coinGradId}
+            gradientUnits="userSpaceOnUse"
+            x1="174"
+            y1="8"
+            x2="186"
+            y2="20"
+          >
+            <stop offset="0%" stopColor="var(--brand-300)" />
+            <stop offset="55%" stopColor="var(--brand-500)" />
+            <stop offset="100%" stopColor="var(--brand-700)" />
+          </linearGradient>
+        </defs>
 
-        {/* Subtle decorative stitched curve */}
-        <path
-          d="M8.5 24C12 26 17 27 24 27C31 27 36 26 39.5 24"
-          stroke="rgba(255, 255, 255, 0.25)"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-          strokeDasharray="2 2"
-          fill="none"
-        />
-
-        {/* Wallet Flap with Clasp */}
-        <g className="myduid-wallet-clasp">
+        {letterPaths.map((letter) => (
           <path
-            d="M33 22H42C43.1046 22 44 22.8954 44 24V28C44 29.1046 43.1046 30 42 30H33V22Z"
-            className="fill-brand-700 dark:fill-brand-800"
+            key={letter.id}
+            d={letter.d}
+            pathLength={360}
+            stroke={letterStroke}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="myduid-stroke-letter"
+            style={{ '--letter-index': letter.index } as CSSProperties}
           />
-          {/* Golden / Brass Button Clasp */}
-          <circle
-            cx="40.5"
-            cy="26"
-            r="2"
-            fill="#FBBF24"
-            className="drop-shadow-xs"
-          />
+        ))}
+
+        <g className="myduid-coin-dot">
+          <circle cx="180" cy="14" r="5.2" fill={coinFill} />
+          {!isInline && (
+            <line
+              x1="180"
+              y1="11.6"
+              x2="180"
+              y2="16.4"
+              stroke="var(--surface-card)"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeOpacity="0.85"
+            />
+          )}
         </g>
       </svg>
     </div>
@@ -160,7 +215,7 @@ export function MyDuidLoader({
         aria-label={label}
         className={cn('inline-flex items-center gap-2 align-middle', className)}
       >
-        {walletVisual}
+        {wordmarkVisual}
         {message ? (
           <span className={cn('text-ink-soft select-none font-medium', cfg.textClass)}>
             {message}
@@ -180,13 +235,13 @@ export function MyDuidLoader({
         aria-labelledby={message ? labelId : undefined}
         aria-label={!message ? label : undefined}
         className={cn(
-          'fixed inset-0 z-40 flex flex-col items-center justify-center bg-page/90 backdrop-blur-xs px-4',
+          'fixed inset-0 z-40 flex flex-col items-center justify-center bg-page/88 backdrop-blur-sm px-4',
           'motion-reduce:backdrop-blur-none animate-fade-in',
           className,
         )}
       >
-        <div className="flex flex-col items-center justify-center p-6 text-center">
-          {walletVisual}
+        <div className="flex flex-col items-center justify-center p-6 text-center max-w-full">
+          {wordmarkVisual}
           {message && (
             <p
               id={labelId}
@@ -216,7 +271,7 @@ export function MyDuidLoader({
         className,
       )}
     >
-      {walletVisual}
+      {wordmarkVisual}
       {message && (
         <p
           id={labelId}

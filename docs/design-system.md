@@ -1112,11 +1112,12 @@ MyDuid menggunakan motion system yang ringan, berfokus pada kejelasan finansial 
 - `prefers-reduced-motion`: Wajib dihormati di CSS global (`index.css`), menonaktifkan delay, filter blur, dan transform gerakan.
 
 ## 20.2 MyDuid Signature Loader (`MyDuidLoader`)
-Komponen loader khas berbentuk folding wallet 3D SVG dengan koin melayang bertema tokens:
+Komponen loader khas berbentuk wordmark **MyDuid** berbasis SVG stroke dengan round cap/join, animasi `stroke-dasharray` / `stroke-dashoffset` berurutan, animated gradient berbasis design tokens (`--brand-*`, `--accent`), serta titik huruf `i` berupa koin kecil yang jatuh, memantul, dan berputar:
 - Variasi:
-  - `inline`: Digunakan dalam tombol (`Button.tsx`) atau indikator status ringkas.
-  - `section`: Digunakan saat memuat area konten (misal bagian daftar dompet, anggaran, atau kartu ringkasan).
-  - `full`: Digunakan untuk overlay transisi penting dengan backdrop blur halus.
+  - `inline`: Digunakan dalam tombol (`Button.tsx`) atau indikator status ringkas (mengikuti `currentColor` untuk menjaga kontras).
+  - `section`: Digunakan saat memuat area konten (misal bagian daftar dompet atau anggaran).
+  - `full`: Digunakan untuk overlay inisialisasi/transisi dengan backdrop blur halus (mendukung `delayMs` seperti `300ms` agar navigasi cepat tidak berkedip).
+- Aksesibilitas: `role="status"`, `aria-live="polite"`, teks screen reader default *"Memuat MyDuid..."*, dan dukungan `prefers-reduced-motion` (wordmark statis yang tetap terbaca jelas).
 - Parameter teks `message`: Menampilkan pesan ramah kontekstual seperti *"Menyiapkan data keuangan Anda..."*.
 
 ---
