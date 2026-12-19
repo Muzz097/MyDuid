@@ -28,6 +28,7 @@ function AuthTransitionOverlay() {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
+    setVisible(false)
     let shouldShow = false
     try {
       shouldShow = window.sessionStorage.getItem(AUTH_TRANSITION_KEY) === 'true'
