@@ -419,56 +419,86 @@ export function WelcomeCarousel3D({
                 goToIndex(index)
               }}
               className={cn(
-                'welcome-carousel-card absolute inset-0 overflow-hidden rounded-[22px] text-left',
-                'border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400',
-                isFront
-                  ? 'border-brand-300/70 shadow-[0_20px_48px_color-mix(in_srgb,var(--brand-900)_20%,transparent)] dark:border-brand-400/50 dark:shadow-[0_22px_54px_rgb(0_0_0_/_0.5)]'
-                  : 'border-line/70 shadow-[0_14px_34px_rgb(0_0_0_/_0.12)] dark:shadow-[0_16px_38px_rgb(0_0_0_/_0.38)]',
+                'welcome-carousel-card absolute inset-0 rounded-[22px] text-left',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400',
               )}
               style={{
                 width: dims.cardWidth,
                 height: dims.cardHeight,
-                backfaceVisibility: 'hidden',
-                WebkitBackfaceVisibility: 'hidden',
+                transformStyle: 'preserve-3d',
+                backfaceVisibility: 'visible',
+                WebkitBackfaceVisibility: 'visible',
               }}
             >
-              {/* Soft editorial card backdrop */}
+              {/* Front face: feature artwork and caption */}
               <div
-                aria-hidden
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-card via-muted/95 to-muted"
-              />
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 top-0 h-28 opacity-55"
+                className={cn(
+                  'absolute inset-0 overflow-hidden rounded-[22px] border bg-muted',
+                  isFront
+                    ? 'border-brand-300/70 shadow-[0_20px_48px_color-mix(in_srgb,var(--brand-900)_20%,transparent)] dark:border-brand-400/50 dark:shadow-[0_22px_54px_rgb(0_0_0_/_0.5)]'
+                    : 'border-line/70 shadow-[0_14px_34px_rgb(0_0_0_/_0.12)] dark:shadow-[0_16px_38px_rgb(0_0_0_/_0.38)]',
+                )}
                 style={{
-                  background:
-                    'radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--brand-400) 20%, transparent) 0%, transparent 72%)',
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
                 }}
-              />
+              >
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-b from-card via-muted/95 to-muted"
+                />
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 top-0 h-28 opacity-55"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--brand-400) 20%, transparent) 0%, transparent 72%)',
+                  }}
+                />
 
-              {/* Feature Visual Vignette */}
-              <div className="pointer-events-none relative z-10 h-full w-full pb-20">
-                <WelcomeFeatureArt id={feature.id} />
+                <div className="pointer-events-none relative z-10 h-full w-full pb-20">
+                  <WelcomeFeatureArt id={feature.id} />
+                </div>
+
+                <div
+                  aria-hidden
+                  className="welcome-card-scrim pointer-events-none absolute inset-x-0 bottom-0 z-20 h-32"
+                />
+
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-4 pb-4 text-white">
+                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-white/80 uppercase">
+                    <Icon size={12} strokeWidth={2} aria-hidden />
+                    <span>{feature.pillar}</span>
+                  </div>
+                  <p className="text-[15px] leading-tight font-bold tracking-tight sm:text-base">
+                    {feature.title}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-white/80">
+                    {feature.cardLabel}
+                  </p>
+                </div>
               </div>
 
-              {/* Smooth bottom scrim gradient for crisp typography */}
+              {/* Back face: a quiet, theme-aware reverse surface, not an empty hole */}
               <div
                 aria-hidden
-                className="welcome-card-scrim pointer-events-none absolute inset-x-0 bottom-0 z-20 h-32"
-              />
-
-              {/* Card caption */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-4 pb-4 text-white">
-                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-white/80 uppercase">
-                  <Icon size={12} strokeWidth={2} aria-hidden />
-                  <span>{feature.pillar}</span>
-                </div>
-                <p className="text-[15px] leading-tight font-bold tracking-tight sm:text-base">
-                  {feature.title}
-                </p>
-                <p className="mt-0.5 text-[11px] text-white/80">
-                  {feature.cardLabel}
-                </p>
+                className="pointer-events-none absolute inset-0 overflow-hidden rounded-[22px] border border-line/70 bg-card shadow-[0_14px_34px_rgb(0_0_0_/_0.12)] dark:shadow-[0_16px_38px_rgb(0_0_0_/_0.38)]"
+                style={{
+                  transform: 'rotateY(180deg)',
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
+                }}
+              >
+                <div className="absolute inset-0 bg-gradient-to-br from-muted via-card to-muted" />
+                <div className="absolute inset-3 rounded-[15px] border border-line/45" />
+                <div
+                  aria-hidden
+                  className="absolute inset-0 opacity-45"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--brand-400) 12%, transparent), transparent 68%)',
+                  }}
+                />
               </div>
             </button>
           )
