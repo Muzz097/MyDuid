@@ -37,6 +37,14 @@ function staggerStyle(index: number): CSSProperties {
   return { '--stagger-index': index } as CSSProperties
 }
 
+function markAuthTransition(): void {
+  try {
+    window.sessionStorage.setItem('myduid.auth_transition', 'true')
+  } catch {
+    // The dashboard remains accessible if session storage is unavailable.
+  }
+}
+
 export function AuthPage({ initialMode }: { initialMode?: AuthMode }) {
   const { login, register } = useAuth()
   const location = useLocation()
@@ -157,6 +165,7 @@ export function AuthPage({ initialMode }: { initialMode?: AuthMode }) {
     try {
       await login(email.trim(), loginPassword, remember)
       setSuccessMessage('Berhasil masuk! Mengalihkan ke beranda...')
+      markAuthTransition()
       navigate('/', { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
@@ -191,6 +200,7 @@ export function AuthPage({ initialMode }: { initialMode?: AuthMode }) {
         passwordConfirmation,
       )
       setSuccessMessage('Akun berhasil dibuat! Mengalihkan ke beranda...')
+      markAuthTransition()
       navigate('/', { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
