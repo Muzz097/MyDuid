@@ -28,6 +28,7 @@ import { TransferSheet } from '@/features/wallets/TransferSheet'
 import { QuickActionSheet } from '@/features/transactions/QuickActionSheet'
 import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/cn'
+import { markWelcomeSeen } from '@/lib/welcome'
 import { useHideOnScroll } from '@/hooks/useHideOnScroll'
 
 type NavItem = {
@@ -142,6 +143,7 @@ function AppShellInner() {
   const isAssistantRoute = pathname === '/asisten' || pathname.startsWith('/asisten/')
 
   async function handleLogout() {
+    markWelcomeSeen()
     await logout()
     navigate('/masuk', { replace: true })
   }

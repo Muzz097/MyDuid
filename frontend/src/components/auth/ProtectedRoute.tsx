@@ -1,6 +1,7 @@
 import { Navigate, Outlet } from 'react-router-dom'
 import { MyDuidLoader } from '@/components/ui/MyDuidLoader'
 import { useAuth } from '@/lib/auth'
+import { hasSeenWelcome } from '@/lib/welcome'
 
 export function ProtectedRoute() {
   const { user, loading } = useAuth()
@@ -15,7 +16,9 @@ export function ProtectedRoute() {
     )
   }
 
-  if (!user) return <Navigate to="/masuk" replace />
+  if (!user) {
+    return <Navigate to={hasSeenWelcome() ? '/masuk' : '/welcome'} replace />
+  }
 
   return <Outlet />
 }

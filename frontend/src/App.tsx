@@ -10,6 +10,7 @@ import { AssistantPage } from '@/pages/AssistantPage'
 import { AuthPage } from '@/pages/AuthPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { MorePage } from '@/pages/MorePage'
+import { WelcomePage } from '@/pages/WelcomePage'
 import { TransactionsPage } from '@/pages/TransactionsPage'
 import { BudgetsPage } from '@/pages/BudgetsPage'
 import { CalendarPage } from '@/pages/CalendarPage'
@@ -33,6 +34,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route element={<GuestRoute />}>
+            <Route path="/welcome" element={<WelcomePage />} />
             <Route element={<AuthPage />}>
               <Route path="/masuk" element={null} />
               <Route path="/daftar" element={null} />

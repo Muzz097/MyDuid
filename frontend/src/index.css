@@ -699,3 +699,127 @@
     display: none !important;
   }
 }
+
+/* Welcome Experience — 3D Carousel & Motion */
+.welcome-ambient-glow {
+  background:
+    radial-gradient(
+      620px circle at 50% 18%,
+      color-mix(in srgb, var(--brand-400) 11%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      520px circle at 82% 88%,
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 72%
+    );
+}
+
+:root.dark .welcome-ambient-glow,
+:root[data-theme="midnight-rose"] .welcome-ambient-glow {
+  background:
+    radial-gradient(
+      620px circle at 50% 18%,
+      color-mix(in srgb, var(--brand-500) 14%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      520px circle at 82% 88%,
+      color-mix(in srgb, var(--accent) 9%, transparent),
+      transparent 72%
+    );
+}
+
+.welcome-card-scrim {
+  background: linear-gradient(
+    to top,
+    rgb(18 12 15 / 0.88) 0%,
+    rgb(18 12 15 / 0.56) 54%,
+    transparent 100%
+  );
+}
+
+.welcome-carousel-ring {
+  will-change: transform;
+}
+
+.welcome-carousel-card {
+  will-change: transform, filter, opacity;
+}
+
+@keyframes welcome-header-reveal {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+.welcome-header-enter {
+  animation: welcome-header-reveal 620ms var(--ease-soft) both;
+}
+
+@keyframes welcome-spotlight-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.welcome-spotlight-enter {
+  animation: welcome-spotlight-in 320ms var(--ease-soft) both;
+}
+
+@keyframes welcome-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.welcome-bubble-enter {
+  animation: welcome-bubble-in 260ms var(--ease-soft) both;
+}
+
+@keyframes welcome-mascot-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.welcome-mascot-float {
+  animation: welcome-mascot-bob 4.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-header-enter,
+  .welcome-spotlight-enter,
+  .welcome-bubble-enter,
+  .welcome-mascot-float {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+
+  .welcome-carousel-ring,
+  .welcome-carousel-card {
+    will-change: auto;
+  }
+}
