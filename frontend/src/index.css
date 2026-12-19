@@ -744,7 +744,8 @@
 }
 
 .welcome-carousel-card {
-  will-change: transform, filter, opacity;
+  /* Keep the outer card in the 3D scene; filtering/opacity belong on each face. */
+  will-change: transform;
 }
 
 @keyframes welcome-header-reveal {

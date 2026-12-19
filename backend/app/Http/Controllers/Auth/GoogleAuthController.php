@@ -21,9 +21,14 @@ class GoogleAuthController extends Controller
 
     private const USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
 
+    private ?string $frontendBaseUrl = null;
+
     public function redirect(Request $request): RedirectResponse
     {
         $mode = $request->query('mode') === 'register' ? 'daftar' : 'masuk';
+        $frontendOrigin = $this->resolveFrontendOrigin($request);
+        $this->frontendBaseUrl = $frontendOrigin;
+        $request->session()->put('google_oauth_frontend', $frontendOrigin);
 
         if (! $this->isConfigured()) {
             return $this->redirectToFrontend($mode, ['oauth_error' => 'unconfigured']);
@@ -50,6 +55,10 @@ class GoogleAuthController extends Controller
     {
         $mode = $request->session()->pull('google_oauth_mode', 'masuk');
         $modePath = $mode === 'daftar' ? 'daftar' : 'masuk';
+        $storedFrontend = trim((string) $request->session()->pull('google_oauth_frontend', ''));
+        $this->frontendBaseUrl = $storedFrontend !== '' && $this->isAllowedFrontendOrigin($storedFrontend)
+            ? $storedFrontend
+            : null;
 
         if ($request->filled('error')) {
             $request->session()->forget('google_oauth_state');
@@ -150,9 +159,37 @@ class GoogleAuthController extends Controller
             && filled(config('services.google.redirect'));
     }
 
+    private function resolveFrontendOrigin(Request $request): ?string
+    {
+        $referer = (string) ($request->headers->get('referer') ?: $request->headers->get('origin'));
+        if ($referer === '') {
+            return null;
+        }
+
+        $parts = parse_url($referer);
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $origin = $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
+
+        return $this->isAllowedFrontendOrigin($origin) ? rtrim($origin, '/') : null;
+    }
+
+    private function isAllowedFrontendOrigin(string $origin): bool
+    {
+        $allowed = array_map(
+            static fn (string $url): string => rtrim(trim($url), '/'),
+            (array) config('cors.allowed_origins', []),
+        );
+
+        return in_array(rtrim($origin, '/'), $allowed, true);
+    }
+
     private function frontendBaseUrl(): string
     {
-        return rtrim((string) config('services.google.frontend_url', 'http://localhost:5173'), '/');
+        return $this->frontendBaseUrl
+            ?? rtrim((string) config('services.google.frontend_url', 'http://localhost:5173'), '/');
     }
 
     private function redirectToFrontend(string $path, array $query = []): RedirectResponse
