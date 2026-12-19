@@ -146,8 +146,8 @@ export function WelcomeCarousel3D({
       const scale = 0.96 + 0.04 * frontFactor
 
       cardEl.style.transform = `rotateY(${baseAngle}deg) translateZ(${radius}px) scale(${scale.toFixed(4)})`
-      cardEl.style.filter = `brightness(${brightness.toFixed(4)})`
-      cardEl.style.opacity = opacity.toFixed(4)
+      cardEl.style.setProperty('--card-brightness', brightness.toFixed(4))
+      cardEl.style.setProperty('--card-opacity', opacity.toFixed(4))
       cardEl.style.zIndex = String(Math.round(frontFactor * 100))
     }
 
@@ -441,6 +441,8 @@ export function WelcomeCarousel3D({
                 style={{
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
+                  filter: 'brightness(var(--card-brightness, 1))',
+                  opacity: 'var(--card-opacity, 1)',
                 }}
               >
                 <div
@@ -487,6 +489,8 @@ export function WelcomeCarousel3D({
                   transform: 'rotateY(180deg)',
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
+                  filter: 'brightness(var(--card-brightness, 1))',
+                  opacity: 'var(--card-opacity, 1)',
                 }}
               >
                 <div className="absolute inset-0 bg-gradient-to-br from-muted via-card to-muted" />
